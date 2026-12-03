@@ -28,7 +28,7 @@ class FrpcConfigTest {
                 serverPort = 7000,
                 authToken = "tok\"123",
                 tlsEnable = true,
-                dnsServer = "223.5.5.5",
+                dnsServer = "1.1.1.1",
                 exposeVless = true,
                 remoteVlessPort = 20443,
                 exposeSocks = true,
@@ -41,7 +41,7 @@ class FrpcConfigTest {
         val toml = FrpcRunner.buildConfigToml(config)
         assertTrue(toml.contains("serverAddr = \"frp.example.com\""))
         assertTrue(toml.contains("serverPort = 7000"))
-        assertTrue(toml.contains("dnsServer = \"223.5.5.5\""))
+        assertTrue(toml.contains("dnsServer = \"1.1.1.1\""))
         assertTrue(toml.contains("auth.method = \"token\""))
         assertTrue(toml.contains("auth.token = \"tok\\\"123\""))
         assertTrue(toml.contains("transport.tls.enable = true"))

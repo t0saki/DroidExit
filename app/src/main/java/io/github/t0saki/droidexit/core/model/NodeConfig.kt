@@ -11,6 +11,19 @@ enum class ExitNetworkMode {
 }
 
 @Serializable
+enum class CfTunnelMode {
+    QUICK_TUNNEL,
+    NAMED_TOKEN
+}
+
+@Serializable
+enum class CfTransportProtocol {
+    HTTP2,
+    QUIC,
+    AUTO
+}
+
+@Serializable
 data class VlessInboundConfig(
     val enabled: Boolean = true,
     val port: Int = 10443,
@@ -48,7 +61,7 @@ data class FrpcConfig(
     val serverPort: Int = 7000,
     val authToken: String = "",
     val tlsEnable: Boolean = true,
-    val dnsServer: String = "223.5.5.5",
+    val dnsServer: String = "1.1.1.1",
     val exposeVless: Boolean = true,
     val remoteVlessPort: Int = 20443,
     val exposeSocks: Boolean = true,
@@ -57,6 +70,17 @@ data class FrpcConfig(
     val remoteHttpPort: Int = 28080,
     val useCustomToml: Boolean = false,
     val customToml: String = ""
+)
+
+@Serializable
+data class CloudflareConfig(
+    val enabled: Boolean = false,
+    val mode: CfTunnelMode = CfTunnelMode.QUICK_TUNNEL,
+    val tunnelToken: String = "",
+    val publicHostname: String = "",
+    val wsPath: String = "/cf-exit",
+    val localLoopbackPort: Int = 18443,
+    val protocol: CfTransportProtocol = CfTransportProtocol.AUTO
 )
 
 @Serializable
@@ -77,6 +101,7 @@ data class AppConfig(
     val socks: SocksInboundConfig = SocksInboundConfig(),
     val http: HttpInboundConfig = HttpInboundConfig(),
     val frpc: FrpcConfig = FrpcConfig(),
+    val cloudflare: CloudflareConfig = CloudflareConfig(),
     val keepAlive: KeepAliveConfig = KeepAliveConfig(),
     val desiredRunning: Boolean = false
 )

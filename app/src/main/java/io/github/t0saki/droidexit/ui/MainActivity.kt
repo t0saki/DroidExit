@@ -115,7 +115,7 @@ private enum class AppTab(
 ) {
     DASHBOARD("概览", "网络出口状态与快速分享", Icons.Default.Dashboard, Icons.Outlined.Dashboard),
     INBOUND("入站", "VLESS / SOCKS5 / HTTP 协议监听", Icons.Default.Dns, Icons.Outlined.Dns),
-    FRP("穿透", "内置 frpc 公网映射与直连说明", Icons.Default.Public, Icons.Outlined.Public),
+    FRP("穿透", "Cloudflare 隧道 / frpc / 虚拟网直连", Icons.Default.Public, Icons.Outlined.Public),
     KEEPALIVE("保活", "省电白名单与多层防杀守护", Icons.Default.Security, Icons.Outlined.Security),
     LOGS("日志", "核心进程与网络运行实时输出", Icons.Default.Code, Icons.Outlined.Code)
 }
@@ -226,6 +226,8 @@ fun DroidExitAppRoot(viewModel: MainViewModel) {
 
                 AppTab.FRP -> FrpScreen(
                     config = config,
+                    status = status,
+                    onSaveCloudflare = viewModel::saveCloudflareConfig,
                     onSaveFrpc = viewModel::saveFrpcConfig,
                     onShowMessage = viewModel::showMessage
                 )

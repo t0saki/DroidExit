@@ -1,6 +1,7 @@
 package io.github.t0saki.droidexit.core.share
 
 import io.github.t0saki.droidexit.core.model.AppConfig
+import io.github.t0saki.droidexit.core.model.CloudflareConfig
 import io.github.t0saki.droidexit.core.model.FrpcConfig
 import io.github.t0saki.droidexit.core.model.HttpInboundConfig
 import io.github.t0saki.droidexit.core.model.NetworkInterfaceInfo
@@ -81,6 +82,43 @@ class ShareLinkGeneratorTest {
         assertTrue(frpBundle.vlessUri!!.contains("@203.0.113.10:20443?"))
         assertTrue(frpBundle.socksUri!!.contains("@203.0.113.10:21080#"))
         assertNull(frpBundle.httpProxyText)
+    }
+
+    @Test
+    fun `buildShareBundles includes cloudflare vless ws tls bundle when cfPublicHost is active`() {
+        val config = AppConfig(
+            nodeRemark = "MobileCF",
+            vless = VlessInboundConfig(
+                enabled = false,
+                uuid = "11223344-5566-7788-99aa-bbccddeeff00"
+            ),
+            socks = SocksInboundConfig(enabled = false),
+            http = HttpInboundConfig(enabled = false),
+            cloudflare = CloudflareConfig(
+                enabled = true,
+                wsPath = "/cf-exit"
+            )
+        )
+
+        val bundles = ShareLinkGenerator.buildShareBundles(
+            config = config,
+            interfaces = emptyList(),
+            cfPublicHost = "quick-demo-node.trycloudflare.com"
+        )
+        assertEquals(1, bundles.size)
+        val cfBundle = bundles[0]
+        assertEquals("quick-demo-node.trycloudflare.com", cfBundle.host)
+        assertEquals("Cloudflare 公网隧道 (quick-demo-node.trycloudflare.com)", cfBundle.title)
+        assertEquals(
+            "vless://11223344-5566-7788-99aa-bbccddeeff00@quick-demo-node.trycloudflare.com:443" +
+                "?encryption=none&security=tls&type=ws" +
+                "&host=quick-demo-node.trycloudflare.com" +
+                "&sni=quick-demo-node.trycloudflare.com" +
+                "&path=%2Fcf-exit#MobileCF-CF",
+            cfBundle.vlessUri
+        )
+        assertNull(cfBundle.socksUri)
+        assertNull(cfBundle.httpProxyText)
     }
 
     @Test

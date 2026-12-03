@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Cross-compiles genuine Android Bionic ARM64 PIE executables (16KB page-aligned)
-# for sing-box and frpc into app/src/main/jniLibs/arm64-v8a/.
+# for sing-box, frpc, and cloudflared into app/src/main/jniLibs/arm64-v8a/.
 #
 # Packaging binaries as lib*.so inside jniLibs with extractNativeLibs="true" and
 # useLegacyPackaging = true ensures Android 10-15 extracts them into nativeLibraryDir
@@ -15,11 +15,13 @@ OUT_DIR="${REPO_ROOT}/app/src/main/jniLibs/arm64-v8a"
 
 SINGBOX_VERSION="${SINGBOX_VERSION:-v1.11.4}"
 FRP_VERSION="${FRP_VERSION:-v0.61.1}"
+CLOUDFLARED_VERSION="${CLOUDFLARED_VERSION:-2025.2.0}"
 ANDROID_API="${ANDROID_API:-26}"
 FORCE_REBUILD="${FORCE_REBUILD:-0}"
 
 SINGBOX_OUT="${OUT_DIR}/libsingbox.so"
 FRPC_OUT="${OUT_DIR}/libfrpc.so"
+CLOUDFLARED_OUT="${OUT_DIR}/libcloudflared.so"
 
 resolve_readelf() {
   if command -v readelf >/dev/null 2>&1; then
@@ -86,9 +88,10 @@ verify_android_arm64_elf() {
 
 mkdir -p "${OUT_DIR}"
 
-if [[ "${FORCE_REBUILD}" != "1" && -s "${SINGBOX_OUT}" && -s "${FRPC_OUT}" ]]; then
+if [[ "${FORCE_REBUILD}" != "1" && -s "${SINGBOX_OUT}" && -s "${FRPC_OUT}" && -s "${CLOUDFLARED_OUT}" ]]; then
   if verify_android_arm64_elf "${SINGBOX_OUT}" "libsingbox.so (cached)" && \
-     verify_android_arm64_elf "${FRPC_OUT}" "libfrpc.so (cached)"; then
+     verify_android_arm64_elf "${FRPC_OUT}" "libfrpc.so (cached)" && \
+     verify_android_arm64_elf "${CLOUDFLARED_OUT}" "libcloudflared.so (cached)"; then
     echo "[INFO] Existing Android ARM64 binaries in ${OUT_DIR} are valid; skipping rebuild."
     exit 0
   fi
@@ -96,7 +99,7 @@ if [[ "${FORCE_REBUILD}" != "1" && -s "${SINGBOX_OUT}" && -s "${FRPC_OUT}" ]]; t
 fi
 
 if ! command -v go >/dev/null 2>&1; then
-  echo "[ERROR] 'go' toolchain is required to cross-compile sing-box and frpc." >&2
+  echo "[ERROR] 'go' toolchain is required to cross-compile sing-box, frpc, and cloudflared." >&2
   exit 1
 fi
 
@@ -156,51 +159,80 @@ trap cleanup EXIT
 
 COMMON_EXTLDFLAGS="-Wl,-z,max-page-size=16384"
 
-echo "[INFO] Cloning SagerNet/sing-box (${SINGBOX_VERSION})..."
-git -c advice.detachedHead=false clone --depth 1 --branch "${SINGBOX_VERSION}" \
-  https://github.com/SagerNet/sing-box.git "${WORK_DIR}/sing-box"
+if [[ "${FORCE_REBUILD}" == "1" || ! -s "${SINGBOX_OUT}" ]] || ! verify_android_arm64_elf "${SINGBOX_OUT}" "libsingbox.so" >/dev/null 2>&1; then
+  echo "[INFO] Cloning SagerNet/sing-box (${SINGBOX_VERSION})..."
+  git -c advice.detachedHead=false clone --depth 1 --branch "${SINGBOX_VERSION}" \
+    https://github.com/SagerNet/sing-box.git "${WORK_DIR}/sing-box"
 
-echo "[INFO] Cross-compiling sing-box (${SINGBOX_VERSION}) -> ${SINGBOX_OUT}..."
-(
-  cd "${WORK_DIR}/sing-box"
-  CGO_ENABLED=1 \
-  GOOS=android \
-  GOARCH=arm64 \
-  CC="${CC_BIN}" \
-  CXX="${CXX_BIN}" \
-  go build \
-    -buildmode=pie \
-    -trimpath \
-    -tags "with_quic,with_utls,with_reality_server" \
-    -ldflags="-X github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION#v} -s -w -buildid= -extldflags '${COMMON_EXTLDFLAGS}'" \
-    -o "${SINGBOX_OUT}" \
-    ./cmd/sing-box
-)
-chmod 0755 "${SINGBOX_OUT}"
+  echo "[INFO] Cross-compiling sing-box (${SINGBOX_VERSION}) -> ${SINGBOX_OUT}..."
+  (
+    cd "${WORK_DIR}/sing-box"
+    CGO_ENABLED=1 \
+    GOOS=android \
+    GOARCH=arm64 \
+    CC="${CC_BIN}" \
+    CXX="${CXX_BIN}" \
+    go build \
+      -buildmode=pie \
+      -trimpath \
+      -tags "with_quic,with_utls,with_reality_server" \
+      -ldflags="-X github.com/sagernet/sing-box/constant.Version=${SINGBOX_VERSION#v} -s -w -buildid= -extldflags '${COMMON_EXTLDFLAGS}'" \
+      -o "${SINGBOX_OUT}" \
+      ./cmd/sing-box
+  )
+  chmod 0755 "${SINGBOX_OUT}"
+fi
 
-echo "[INFO] Cloning fatedier/frp (${FRP_VERSION})..."
-git -c advice.detachedHead=false clone --depth 1 --branch "${FRP_VERSION}" \
-  https://github.com/fatedier/frp.git "${WORK_DIR}/frp"
+if [[ "${FORCE_REBUILD}" == "1" || ! -s "${FRPC_OUT}" ]] || ! verify_android_arm64_elf "${FRPC_OUT}" "libfrpc.so" >/dev/null 2>&1; then
+  echo "[INFO] Cloning fatedier/frp (${FRP_VERSION})..."
+  git -c advice.detachedHead=false clone --depth 1 --branch "${FRP_VERSION}" \
+    https://github.com/fatedier/frp.git "${WORK_DIR}/frp"
 
-echo "[INFO] Cross-compiling frpc (${FRP_VERSION}) -> ${FRPC_OUT}..."
-(
-  cd "${WORK_DIR}/frp"
-  CGO_ENABLED=1 \
-  GOOS=android \
-  GOARCH=arm64 \
-  CC="${CC_BIN}" \
-  CXX="${CXX_BIN}" \
-  go build \
-    -buildmode=pie \
-    -trimpath \
-    -tags "frpc" \
-    -ldflags="-s -w -buildid= -extldflags '${COMMON_EXTLDFLAGS}'" \
-    -o "${FRPC_OUT}" \
-    ./cmd/frpc
-)
-chmod 0755 "${FRPC_OUT}"
+  echo "[INFO] Cross-compiling frpc (${FRP_VERSION}) -> ${FRPC_OUT}..."
+  (
+    cd "${WORK_DIR}/frp"
+    CGO_ENABLED=1 \
+    GOOS=android \
+    GOARCH=arm64 \
+    CC="${CC_BIN}" \
+    CXX="${CXX_BIN}" \
+    go build \
+      -buildmode=pie \
+      -trimpath \
+      -tags "frpc" \
+      -ldflags="-s -w -buildid= -extldflags '${COMMON_EXTLDFLAGS}'" \
+      -o "${FRPC_OUT}" \
+      ./cmd/frpc
+  )
+  chmod 0755 "${FRPC_OUT}"
+fi
+
+if [[ "${FORCE_REBUILD}" == "1" || ! -s "${CLOUDFLARED_OUT}" ]] || ! verify_android_arm64_elf "${CLOUDFLARED_OUT}" "libcloudflared.so" >/dev/null 2>&1; then
+  echo "[INFO] Cloning cloudflare/cloudflared (${CLOUDFLARED_VERSION})..."
+  git -c advice.detachedHead=false clone --depth 1 --branch "${CLOUDFLARED_VERSION}" \
+    https://github.com/cloudflare/cloudflared.git "${WORK_DIR}/cloudflared"
+
+  BUILD_DATE="$(date -u '+%Y-%m-%d-%H%MUTC')"
+  echo "[INFO] Cross-compiling cloudflared (${CLOUDFLARED_VERSION}) -> ${CLOUDFLARED_OUT}..."
+  (
+    cd "${WORK_DIR}/cloudflared"
+    CGO_ENABLED=1 \
+    GOOS=android \
+    GOARCH=arm64 \
+    CC="${CC_BIN}" \
+    CXX="${CXX_BIN}" \
+    go build \
+      -buildmode=pie \
+      -trimpath \
+      -ldflags="-X main.Version=${CLOUDFLARED_VERSION} -X main.BuildTime=${BUILD_DATE} -s -w -buildid= -extldflags '${COMMON_EXTLDFLAGS}'" \
+      -o "${CLOUDFLARED_OUT}" \
+      ./cmd/cloudflared
+  )
+  chmod 0755 "${CLOUDFLARED_OUT}"
+fi
 
 verify_android_arm64_elf "${SINGBOX_OUT}" "libsingbox.so"
 verify_android_arm64_elf "${FRPC_OUT}" "libfrpc.so"
+verify_android_arm64_elf "${CLOUDFLARED_OUT}" "libcloudflared.so"
 
 echo "[INFO] Successfully built Android ARM64 native binaries in ${OUT_DIR}."

@@ -30,10 +30,10 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Go 1.23
+      - name: Set up Go 1.24
         uses: actions/setup-go@v5
         with:
-          go-version: '1.23.x'
+          go-version: '1.24.x'
           cache: false
 
       - name: Cache compiled Android ARM64 jniLibs
@@ -54,7 +54,7 @@ jobs:
           restore-keys: |
             go-cache-android-arm64-${{ runner.os }}-
 
-      - name: Build Android ARM64 native binaries (sing-box & frpc)
+      - name: Build Android ARM64 native binaries (sing-box, frpc & cloudflared)
         if: steps.cache-jnilibs.outputs.cache-hit != 'true'
         run: |
           chmod +x ./scripts/fetch_or_build_binaries.sh
@@ -150,7 +150,11 @@ jobs:
           apk = sys.argv[1]
           with zipfile.ZipFile(apk, 'r') as zf:
               names = set(zf.namelist())
-              for req in ('lib/arm64-v8a/libsingbox.so', 'lib/arm64-v8a/libfrpc.so'):
+              for req in (
+                  'lib/arm64-v8a/libsingbox.so',
+                  'lib/arm64-v8a/libfrpc.so',
+                  'lib/arm64-v8a/libcloudflared.so',
+              ):
                   assert req in names, f"Missing {req} inside {apk}"
                   info = zf.getinfo(req)
                   assert info.file_size > 1_000_000, f"{req} unexpectedly small: {info.file_size}"

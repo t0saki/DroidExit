@@ -79,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.t0saki.droidexit.core.model.AppConfig
+import io.github.t0saki.droidexit.core.model.CfState
 import io.github.t0saki.droidexit.core.model.EngineState
 import io.github.t0saki.droidexit.core.model.ExitNetworkMode
 import io.github.t0saki.droidexit.core.model.FrpState
@@ -137,7 +138,11 @@ fun DashboardScreen(
             nowMs = nowMs,
             onStartService = onStartService,
             onStopService = onStopService,
-            onRestartService = onRestartService
+            onRestartService = onRestartService,
+            onCopyCfUrl = { url ->
+                copyText(context, "Cloudflare Tunnel Host", url)
+                onShowMessage("已复制 Cloudflare 域名: $url")
+            }
         )
 
         ExitNetworkSelectorCard(
@@ -194,7 +199,8 @@ private fun HeroStatusCard(
     nowMs: Long,
     onStartService: () -> Unit,
     onStopService: () -> Unit,
-    onRestartService: () -> Unit
+    onRestartService: () -> Unit,
+    onCopyCfUrl: (String) -> Unit
 ) {
     val isRunning = status.state == EngineState.RUNNING
     val isStarting = status.state == EngineState.STARTING
@@ -276,7 +282,14 @@ private fun HeroStatusCard(
                         )
                     }
                 }
+            }
 
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CfStatusBadge(cfState = status.cfState)
                 FrpStatusBadge(frpState = status.frpState)
             }
 
@@ -329,6 +342,7 @@ private fun HeroStatusCard(
                         if (config.vless.enabled) add("VLESS :${config.vless.port}")
                         if (config.socks.enabled) add("SOCKS5 :${config.socks.port}")
                         if (config.http.enabled) add("HTTP :${config.http.port}")
+                        if (config.cloudflare.enabled) add("CF-WS :${config.cloudflare.localLoopbackPort}")
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -345,6 +359,53 @@ private fun HeroStatusCard(
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace
                         )
+                    }
+
+                    if (config.cloudflare.enabled || !status.cfPublicUrl.isNullOrBlank()) {
+                        val cfHost = status.cfPublicUrl
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (!cfHost.isNullOrBlank()) {
+                                        Modifier.clickable { onCopyCfUrl(cfHost) }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Cloudflare 域名",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = when {
+                                        !cfHost.isNullOrBlank() -> cfHost
+                                        status.cfState == CfState.STARTING -> "正在分配域名…"
+                                        status.cfState == CfState.RECONNECTING -> "重连中…"
+                                        else -> "待连接"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!cfHost.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "复制 Cloudflare 域名",
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -460,6 +521,49 @@ private fun HeroStatusCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CfStatusBadge(cfState: CfState) {
+    val (label, bgColor, fgColor) = when (cfState) {
+        CfState.DISABLED -> Triple(
+            "CF 隧道未启用",
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        CfState.STARTING -> Triple(
+            "CF 隧道启动中",
+            Color(0xFFFEF3C7),
+            Color(0xFF92400E)
+        )
+        CfState.CONNECTED -> Triple(
+            "CF 隧道已连接",
+            Color(0xFFD1FAE5),
+            Color(0xFF065F46)
+        )
+        CfState.RECONNECTING -> Triple(
+            "CF 隧道重连中",
+            Color(0xFFFFEDD5),
+            Color(0xFF9A3412)
+        )
+        CfState.ERROR -> Triple(
+            "CF 隧道异常",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bgColor,
+        contentColor = fgColor
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
     }
 }
 

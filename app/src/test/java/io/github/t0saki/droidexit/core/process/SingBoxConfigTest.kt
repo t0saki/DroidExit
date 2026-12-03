@@ -1,6 +1,7 @@
 package io.github.t0saki.droidexit.core.process
 
 import io.github.t0saki.droidexit.core.model.AppConfig
+import io.github.t0saki.droidexit.core.model.CloudflareConfig
 import io.github.t0saki.droidexit.core.model.ExitNetworkMode
 import io.github.t0saki.droidexit.core.model.HttpInboundConfig
 import io.github.t0saki.droidexit.core.model.SocksInboundConfig
@@ -31,7 +32,7 @@ class SingBoxConfigTest {
         val rawJson = SingBoxRunner.buildConfigJson(
             config = config,
             socksBridgePort = null,
-            dnsServers = listOf("192.168.1.1", "223.5.5.5")
+            dnsServers = listOf("192.168.1.1", "1.1.1.1")
         )
         val root = Json.parseToJsonElement(rawJson).jsonObject
 
@@ -76,12 +77,12 @@ class SingBoxConfigTest {
         val rawJson = SingBoxRunner.buildConfigJson(
             config = config,
             socksBridgePort = 41234,
-            dnsServers = listOf("223.5.5.5")
+            dnsServers = listOf("1.1.1.1")
         )
         val root = Json.parseToJsonElement(rawJson).jsonObject
 
         val firstDns = root["dns"]!!.jsonObject["servers"]!!.jsonArray[0].jsonObject
-        assertEquals("tcp://223.5.5.5", firstDns["address"]!!.jsonPrimitive.content)
+        assertEquals("tcp://1.1.1.1", firstDns["address"]!!.jsonPrimitive.content)
         assertEquals("exit-out", firstDns["detour"]!!.jsonPrimitive.content)
 
         val exitOut = root["outbounds"]!!.jsonArray[0].jsonObject
@@ -138,5 +139,42 @@ class SingBoxConfigTest {
         assertEquals("my_priv_key_123", parsed!!.first)
         assertEquals("my_pub_key_456", parsed.second)
         assertNull(SingBoxRunner.parseRealityKeypairOutput("invalid output"))
+    }
+
+    @Test
+    fun `cloudflare enabled adds dedicated loopback vless ws inbound even when main vless is disabled`() {
+        val config = AppConfig(
+            vless = VlessInboundConfig(
+                enabled = false,
+                uuid = "99999999-8888-7777-6666-555555555555",
+                realityEnabled = true,
+                realityPrivateKey = "privKey"
+            ),
+            socks = SocksInboundConfig(enabled = false),
+            http = HttpInboundConfig(enabled = false),
+            cloudflare = CloudflareConfig(
+                enabled = true,
+                localLoopbackPort = 18443,
+                wsPath = "cf-exit"
+            )
+        )
+
+        val rawJson = SingBoxRunner.buildConfigJson(config, socksBridgePort = null)
+        val root = Json.parseToJsonElement(rawJson).jsonObject
+        val inbounds = root["inbounds"]!!.jsonArray
+        assertEquals(1, inbounds.size)
+
+        val cfIn = inbounds[0].jsonObject
+        assertEquals("vless", cfIn["type"]!!.jsonPrimitive.content)
+        assertEquals("vless-cf-in", cfIn["tag"]!!.jsonPrimitive.content)
+        assertEquals("127.0.0.1", cfIn["listen"]!!.jsonPrimitive.content)
+        assertEquals("18443", cfIn["listen_port"]!!.jsonPrimitive.content)
+        assertEquals(
+            "99999999-8888-7777-6666-555555555555",
+            cfIn["users"]!!.jsonArray[0].jsonObject["uuid"]!!.jsonPrimitive.content
+        )
+        val transport = cfIn["transport"]!!.jsonObject
+        assertEquals("ws", transport["type"]!!.jsonPrimitive.content)
+        assertEquals("/cf-exit", transport["path"]!!.jsonPrimitive.content)
     }
 }

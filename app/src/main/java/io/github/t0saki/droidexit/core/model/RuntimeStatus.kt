@@ -19,6 +19,14 @@ enum class FrpState {
     ERROR
 }
 
+enum class CfState {
+    DISABLED,
+    STARTING,
+    CONNECTED,
+    RECONNECTING,
+    ERROR
+}
+
 data class NetworkInterfaceInfo(
     val name: String,
     val ip: String,
@@ -89,6 +97,7 @@ data class NetworkInterfaceInfo(
 enum class LogSource {
     SINGBOX,
     FRPC,
+    CLOUDFLARED,
     NETWORK,
     SYSTEM
 }
@@ -102,6 +111,8 @@ data class LogEntry(
 data class RuntimeStatus(
     val state: EngineState = EngineState.STOPPED,
     val frpState: FrpState = FrpState.DISABLED,
+    val cfState: CfState = CfState.DISABLED,
+    val cfPublicUrl: String? = null,
     val activeExitNetworkLabel: String = "Follow System",
     val activeExitIp: String? = null,
     val localInterfaces: List<NetworkInterfaceInfo> = emptyList(),

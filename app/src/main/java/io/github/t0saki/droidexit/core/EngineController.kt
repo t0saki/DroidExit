@@ -2,6 +2,7 @@ package io.github.t0saki.droidexit.core
 
 import android.content.Context
 import io.github.t0saki.droidexit.core.model.AppConfig
+import io.github.t0saki.droidexit.core.model.CfState
 import io.github.t0saki.droidexit.core.model.EngineState
 import io.github.t0saki.droidexit.core.model.ExitNetworkMode
 import io.github.t0saki.droidexit.core.model.FrpState
@@ -11,6 +12,7 @@ import io.github.t0saki.droidexit.core.model.NetworkInterfaceInfo
 import io.github.t0saki.droidexit.core.model.RuntimeStatus
 import io.github.t0saki.droidexit.core.network.ExitNetworkSelector
 import io.github.t0saki.droidexit.core.network.NetworkBoundSocksBridge
+import io.github.t0saki.droidexit.core.process.CloudflaredRunner
 import io.github.t0saki.droidexit.core.process.FrpcRunner
 import io.github.t0saki.droidexit.core.process.SingBoxRunner
 import io.github.t0saki.droidexit.core.storage.ConfigRepository
@@ -44,6 +46,7 @@ object EngineController {
     private var socksBridge: NetworkBoundSocksBridge? = null
     private var singBoxRunner: SingBoxRunner? = null
     private var frpcRunner: FrpcRunner? = null
+    private var cloudflaredRunner: CloudflaredRunner? = null
     private var activeConfig: AppConfig? = null
     private var activeDnsServers: List<String> = emptyList()
     private var networkChangeDebounceJob: Job? = null
@@ -207,13 +210,15 @@ object EngineController {
             return
         }
 
-        if (!config.vless.enabled && !config.socks.enabled && !config.http.enabled) {
+        if (!config.vless.enabled && !config.socks.enabled && !config.http.enabled && !config.cloudflare.enabled) {
             stopLocked(resetToStopped = false)
-            val err = "请至少启用一个入站协议 (VLESS / SOCKS5 / HTTP)"
+            val err = "请至少启用一个入站协议 (VLESS / SOCKS5 / HTTP) 或 Cloudflare 隧道"
             _statusFlow.update {
                 it.copy(
                     state = EngineState.ERROR,
                     frpState = FrpState.DISABLED,
+                    cfState = CfState.DISABLED,
+                    cfPublicUrl = null,
                     errorMessage = err,
                     startedAtMs = null,
                     localInterfaces = NetworkInterfaceInfo.scanActiveIpv4Interfaces()
@@ -231,6 +236,8 @@ object EngineController {
             it.copy(
                 state = EngineState.STARTING,
                 frpState = if (config.frpc.enabled) FrpState.CONNECTING else FrpState.DISABLED,
+                cfState = if (config.cloudflare.enabled) CfState.STARTING else CfState.DISABLED,
+                cfPublicUrl = null,
                 localInterfaces = interfaces,
                 errorMessage = null
             )
@@ -269,6 +276,8 @@ object EngineController {
                     it.copy(
                         state = EngineState.ERROR,
                         frpState = FrpState.DISABLED,
+                        cfState = CfState.DISABLED,
+                        cfPublicUrl = null,
                         activeExitNetworkLabel = selection.label,
                         activeExitIp = null,
                         startedAtMs = null,
@@ -293,6 +302,8 @@ object EngineController {
                     it.copy(
                         state = EngineState.ERROR,
                         frpState = FrpState.DISABLED,
+                        cfState = CfState.DISABLED,
+                        cfPublicUrl = null,
                         errorMessage = err,
                         startedAtMs = null
                     )
@@ -344,6 +355,25 @@ object EngineController {
         } else if (!config.frpc.enabled) {
             _statusFlow.update { it.copy(frpState = FrpState.DISABLED) }
         }
+
+        if (config.cloudflare.enabled && _statusFlow.value.state != EngineState.ERROR) {
+            val cfRunner = CloudflaredRunner(
+                context = ctx,
+                onLog = { line -> appendLog(LogSource.CLOUDFLARED, line) },
+                onStateChanged = { cfState, publicUrl ->
+                    _statusFlow.update {
+                        it.copy(
+                            cfState = cfState,
+                            cfPublicUrl = publicUrl
+                        )
+                    }
+                }
+            )
+            cloudflaredRunner = cfRunner
+            cfRunner.start(config.cloudflare)
+        } else if (!config.cloudflare.enabled) {
+            _statusFlow.update { it.copy(cfState = CfState.DISABLED, cfPublicUrl = null) }
+        }
     }
 
     private fun createSingBoxRunner(ctx: Context): SingBoxRunner {
@@ -363,6 +393,9 @@ object EngineController {
     }
 
     private fun stopLocked(resetToStopped: Boolean) {
+        cloudflaredRunner?.stop()
+        cloudflaredRunner = null
+
         frpcRunner?.stop()
         frpcRunner = null
 

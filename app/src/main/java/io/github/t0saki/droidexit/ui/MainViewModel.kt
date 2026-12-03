@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.t0saki.droidexit.core.EngineController
 import io.github.t0saki.droidexit.core.model.AppConfig
+import io.github.t0saki.droidexit.core.model.CloudflareConfig
 import io.github.t0saki.droidexit.core.model.EngineState
 import io.github.t0saki.droidexit.core.model.ExitNetworkMode
 import io.github.t0saki.droidexit.core.model.FrpcConfig
@@ -67,13 +68,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         logsFlow = EngineController.logsFlow
 
         shareBundlesFlow = combine(configFlow, statusFlow) { config, status ->
-            ShareLinkGenerator.buildShareBundles(config, status.localInterfaces)
+            ShareLinkGenerator.buildShareBundles(
+                config = config,
+                interfaces = status.localInterfaces,
+                cfPublicHost = status.cfPublicUrl
+            )
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = ShareLinkGenerator.buildShareBundles(
-                ConfigRepository.currentConfig(),
-                EngineController.statusFlow.value.localInterfaces
+                config = ConfigRepository.currentConfig(),
+                interfaces = EngineController.statusFlow.value.localInterfaces,
+                cfPublicHost = EngineController.statusFlow.value.cfPublicUrl
             )
         )
 
@@ -214,6 +220,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiMessages.tryEmit("FRP 穿透配置已保存并自动重启生效")
             } else {
                 _uiMessages.tryEmit("FRP 穿透配置已保存")
+            }
+        }
+    }
+
+    fun saveCloudflareConfig(cloudflareConfig: CloudflareConfig) {
+        viewModelScope.launch {
+            ConfigRepository.updateConfig { current ->
+                current.copy(cloudflare = cloudflareConfig)
+            }
+            if (isEngineActive()) {
+                ExitNodeForegroundService.restartService(appContext)
+                _uiMessages.tryEmit("Cloudflare Tunnel 配置已保存并自动重启生效")
+            } else {
+                _uiMessages.tryEmit("Cloudflare Tunnel 配置已保存")
             }
         }
     }

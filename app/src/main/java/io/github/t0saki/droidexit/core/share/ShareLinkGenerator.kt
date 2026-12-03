@@ -28,7 +28,8 @@ object ShareLinkGenerator {
 
     fun buildShareBundles(
         config: AppConfig,
-        interfaces: List<NetworkInterfaceInfo>
+        interfaces: List<NetworkInterfaceInfo>,
+        cfPublicHost: String? = null
     ): List<ShareBundle> {
         val bundles = mutableListOf<ShareBundle>()
         val baseRemark = config.nodeRemark.trim().ifEmpty { "DroidExit" }
@@ -95,6 +96,32 @@ object ShareLinkGenerator {
                     )
                 )
             }
+        }
+
+        val cleanCfHost = cfPublicHost
+            ?.trim()
+            ?.removePrefix("https://")
+            ?.removePrefix("http://")
+            ?.trimEnd('/')
+            .orEmpty()
+        if (config.cloudflare.enabled && cleanCfHost.isNotEmpty()) {
+            val normalizedPath = normalizeWsPath(config.cloudflare.wsPath)
+            val encodedPath = URLEncoder.encode(normalizedPath, StandardCharsets.UTF_8.name())
+            val encodedRemark = URLEncoder.encode("$baseRemark-CF", StandardCharsets.UTF_8.name())
+                .replace("+", "%20")
+            val cfVlessUri =
+                "vless://${config.vless.uuid.trim()}@$cleanCfHost:443" +
+                    "?encryption=none&security=tls&type=ws" +
+                    "&host=$cleanCfHost&sni=$cleanCfHost&path=$encodedPath#$encodedRemark"
+            bundles.add(
+                ShareBundle(
+                    title = "Cloudflare 公网隧道 ($cleanCfHost)",
+                    host = cleanCfHost,
+                    vlessUri = cfVlessUri,
+                    socksUri = null,
+                    httpProxyText = null
+                )
+            )
         }
 
         return bundles

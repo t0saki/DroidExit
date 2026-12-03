@@ -58,6 +58,7 @@ private enum class LogFilter(val label: String, val source: LogSource?) {
     ALL("全部", null),
     SINGBOX("sing-box", LogSource.SINGBOX),
     FRPC("frpc", LogSource.FRPC),
+    CLOUDFLARED("Cloudflare", LogSource.CLOUDFLARED),
     NETWORK("网络", LogSource.NETWORK),
     SYSTEM("系统", LogSource.SYSTEM)
 }
@@ -190,7 +191,7 @@ fun LogsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "暂无运行日志，启动出口节点后将实时输出 sing-box / frpc / 网络日志",
+                        text = "暂无运行日志，启动出口节点后将实时输出 sing-box / frpc / cloudflared / 网络日志",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(24.dp)
@@ -229,6 +230,7 @@ private fun LogRow(entry: LogEntry) {
     val (sourceLabel, tagColor) = when (entry.source) {
         LogSource.SINGBOX -> "SINGBOX" to Color(0xFF10B981)
         LogSource.FRPC -> "FRPC" to Color(0xFF3B82F6)
+        LogSource.CLOUDFLARED -> "CF" to Color(0xFFF97316)
         LogSource.NETWORK -> "NET" to Color(0xFFF59E0B)
         LogSource.SYSTEM -> "SYS" to Color(0xFFA855F7)
     }

@@ -647,8 +647,8 @@ fun InboundScreen(
                     onShowMessage("HTTP 代理端口必须在 1 ~ 65535 之间")
                     return@Button
                 }
-                if (!vlessEnabled && !socksEnabled && !httpEnabled) {
-                    onShowMessage("请至少启用一个入站协议")
+                if (!vlessEnabled && !socksEnabled && !httpEnabled && !config.cloudflare.enabled) {
+                    onShowMessage("请至少启用一个入站协议（或在穿透页开启 Cloudflare Tunnel）")
                     return@Button
                 }
 

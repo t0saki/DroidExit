@@ -249,13 +249,13 @@ class SingBoxRunner(
         fun buildConfigJson(
             config: AppConfig,
             socksBridgePort: Int?,
-            dnsServers: List<String> = listOf("223.5.5.5", "1.1.1.1")
+            dnsServers: List<String> = listOf("1.1.1.1", "8.8.8.8")
         ): String {
             val effectiveDns = dnsServers
                 .map { it.trim().substringBefore('%') }
                 .filter { it.isNotEmpty() }
                 .distinct()
-                .ifEmpty { listOf("223.5.5.5", "1.1.1.1") }
+                .ifEmpty { listOf("1.1.1.1", "8.8.8.8") }
 
             val bindAddr = config.bindAddress.trim().ifEmpty { "0.0.0.0" }
             val useSocksBridge = socksBridgePort != null && socksBridgePort > 0
@@ -310,6 +310,9 @@ class SingBoxRunner(
                 }
                 if (config.http.enabled) {
                     inboundsList.add(buildHttpInbound(config, bindAddr))
+                }
+                if (config.cloudflare.enabled) {
+                    inboundsList.add(buildCloudflareLoopbackInbound(config))
                 }
                 put("inbounds", JsonArray(inboundsList))
 
@@ -471,6 +474,34 @@ class SingBoxRunner(
                         }
                     )
                 }
+            }
+        }
+
+        private fun buildCloudflareLoopbackInbound(config: AppConfig): JsonObject {
+            val cf = config.cloudflare
+            return buildJsonObject {
+                put("type", "vless")
+                put("tag", "vless-cf-in")
+                put("listen", "127.0.0.1")
+                put("listen_port", cf.localLoopbackPort)
+                put(
+                    "users",
+                    buildJsonArray {
+                        add(
+                            buildJsonObject {
+                                put("name", "cloudflare")
+                                put("uuid", config.vless.uuid.trim())
+                            }
+                        )
+                    }
+                )
+                put(
+                    "transport",
+                    buildJsonObject {
+                        put("type", "ws")
+                        put("path", ShareLinkGenerator.normalizeWsPath(cf.wsPath))
+                    }
+                )
             }
         }
     }

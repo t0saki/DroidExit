@@ -229,7 +229,7 @@ class ExitNetworkSelector(context: Context) {
     }
 
     companion object {
-        val DEFAULT_DNS_SERVERS = listOf("223.5.5.5", "1.1.1.1")
+        val DEFAULT_DNS_SERVERS = listOf("1.1.1.1", "8.8.8.8")
 
         fun extractPrimaryIp(linkProperties: LinkProperties?): String? {
             if (linkProperties == null) return null

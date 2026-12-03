@@ -24,6 +24,7 @@ import androidx.core.content.ContextCompat
 import io.github.t0saki.droidexit.R
 import io.github.t0saki.droidexit.core.EngineController
 import io.github.t0saki.droidexit.core.model.AppConfig
+import io.github.t0saki.droidexit.core.model.CfState
 import io.github.t0saki.droidexit.core.model.EngineState
 import io.github.t0saki.droidexit.core.model.ExitNetworkMode
 import io.github.t0saki.droidexit.core.model.FrpState
@@ -302,6 +303,7 @@ class ExitNodeForegroundService : Service() {
             if (config.vless.enabled) add("VLESS:${config.vless.port}")
             if (config.socks.enabled) add("SOCKS5:${config.socks.port}")
             if (config.http.enabled) add("HTTP:${config.http.port}")
+            if (config.cloudflare.enabled) add("CF-WS:${config.cloudflare.localLoopbackPort}")
         }
         val portsLine = if (portsList.isNotEmpty()) {
             "入站: ${portsList.joinToString(" / ")}"
@@ -309,24 +311,43 @@ class ExitNodeForegroundService : Service() {
             "入站: 未启用任何协议"
         }
 
-        val frpLine = if (config.frpc.enabled) {
-            val frpDesc = when (status.frpState) {
-                FrpState.CONNECTED -> "已连接 (${config.frpc.serverAddr}:${config.frpc.serverPort})"
-                FrpState.CONNECTING -> "正在连接…"
-                FrpState.RECONNECTING -> "断线重连中…"
-                FrpState.ERROR -> "连接异常"
-                FrpState.DISABLED -> "待启动"
+        val tunnelLines = buildList {
+            if (config.frpc.enabled) {
+                val frpDesc = when (status.frpState) {
+                    FrpState.CONNECTED -> "已连接 (${config.frpc.serverAddr}:${config.frpc.serverPort})"
+                    FrpState.CONNECTING -> "正在连接…"
+                    FrpState.RECONNECTING -> "断线重连中…"
+                    FrpState.ERROR -> "连接异常"
+                    FrpState.DISABLED -> "待启动"
+                }
+                add("FRP 穿透: frpc $frpDesc")
             }
-            "穿透: frpc $frpDesc"
-        } else {
-            "穿透: 未启用 frpc (局域网 / EasyTier / Tailscale 直连)"
+            if (config.cloudflare.enabled) {
+                val cfHost = status.cfPublicUrl?.trim()?.takeIf { it.isNotEmpty() }
+                val cfHostSuffix = if (cfHost != null) " ($cfHost)" else ""
+                val cfDesc = when (status.cfState) {
+                    CfState.CONNECTED -> "已连接$cfHostSuffix"
+                    CfState.STARTING -> "正在建立隧道…"
+                    CfState.RECONNECTING -> "断线重连中$cfHostSuffix"
+                    CfState.ERROR -> "隧道异常"
+                    CfState.DISABLED -> "待启动"
+                }
+                add("CF 隧道: cloudflared $cfDesc")
+            }
+            if (isEmpty()) {
+                add("穿透: 未启用 frpc / CF 隧道 (局域网 / EasyTier / Tailscale 直连)")
+            }
         }
 
         val shortPorts = if (portsList.isNotEmpty()) portsList.joinToString("/") else "未启用入站"
-        val collapsedText = if (status.state == EngineState.ERROR && !status.errorMessage.isNullOrBlank()) {
-            status.errorMessage
-        } else {
-            "$exitLine · $shortPorts"
+        val activeCfUrl = status.cfPublicUrl?.trim()?.takeIf { config.cloudflare.enabled && it.isNotEmpty() }
+        val collapsedText = when {
+            status.state == EngineState.ERROR && !status.errorMessage.isNullOrBlank() ->
+                status.errorMessage
+            activeCfUrl != null ->
+                "$exitLine · CF:$activeCfUrl"
+            else ->
+                "$exitLine · $shortPorts"
         }
 
         val bigText = buildString {
@@ -338,8 +359,10 @@ class ExitNodeForegroundService : Service() {
             append(exitLine)
             append('\n')
             append(portsLine)
-            append('\n')
-            append(frpLine)
+            for (line in tunnelLines) {
+                append('\n')
+                append(line)
+            }
         }
 
         val openUiIntent = Intent(this, MainActivity::class.java).apply {
@@ -489,7 +512,7 @@ class ExitNodeForegroundService : Service() {
                     "DroidExit 出口节点服务",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "保持 sing-box 与 frpc 代理出口节点在后台稳定运行"
+                    description = "保持 sing-box、frpc 与 cloudflared 代理出口节点在后台稳定运行"
                     setShowBadge(false)
                     enableVibration(false)
                     setSound(null, null)

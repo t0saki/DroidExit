@@ -78,7 +78,7 @@ fun KeepAliveScreen(
         }
     }
 
-    var oemGuideExpanded by rememberSaveable { mutableStateOf(true) }
+    var oemGuideExpanded by rememberSaveable { mutableStateOf(false) }
     val scrollState = rememberScrollState()
 
     Column(
@@ -342,13 +342,13 @@ fun KeepAliveScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "国产系统后台防杀指南",
+                                text = "厂商定制 ROM 后台防杀指南（可选）",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "当前识别系统: $oemBrand",
+                                text = "当前识别系统: $oemBrand（点击展开参考）",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

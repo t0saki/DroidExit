@@ -60,7 +60,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="User-controlled local proxy server and frpc reverse tunnel exit node" />
+                android:value="User-controlled local proxy server, frpc, and Cloudflare Tunnel exit node" />
         </service>
 
         <receiver

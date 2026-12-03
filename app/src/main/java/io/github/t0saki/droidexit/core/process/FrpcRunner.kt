@@ -203,7 +203,7 @@ class FrpcRunner(
                 return frpc.customToml.trim() + "\n"
             }
 
-            val dns = frpc.dnsServer.trim().ifEmpty { "223.5.5.5" }
+            val dns = frpc.dnsServer.trim().ifEmpty { "1.1.1.1" }
             val localTargetIp = when (val bind = config.bindAddress.trim()) {
                 "", "0.0.0.0", "::", "[::]" -> "127.0.0.1"
                 else -> bind
