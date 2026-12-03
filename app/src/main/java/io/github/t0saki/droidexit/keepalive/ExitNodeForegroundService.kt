@@ -25,6 +25,7 @@ import io.github.t0saki.droidexit.R
 import io.github.t0saki.droidexit.core.EngineController
 import io.github.t0saki.droidexit.core.model.AppConfig
 import io.github.t0saki.droidexit.core.model.CfState
+import io.github.t0saki.droidexit.core.model.DdnsState
 import io.github.t0saki.droidexit.core.model.EngineState
 import io.github.t0saki.droidexit.core.model.ExitNetworkMode
 import io.github.t0saki.droidexit.core.model.FrpState
@@ -334,18 +335,35 @@ class ExitNodeForegroundService : Service() {
                 }
                 add("CF 隧道: cloudflared $cfDesc")
             }
+            if (config.ddns.enabled) {
+                val domainLabel = config.ddns.domain.trim().ifEmpty { "未配置域名" }
+                val ipSuffix = status.ddnsLastIp?.trim()?.takeIf { it.isNotEmpty() }?.let { " -> $it" } ?: ""
+                val errSuffix = status.ddnsMessage?.trim()?.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""
+                val ddnsDesc = when (status.ddnsState) {
+                    DdnsState.SYNCED -> "已同步 ($domainLabel$ipSuffix)"
+                    DdnsState.UPDATING -> "正在更新 ($domainLabel)…"
+                    DdnsState.ERROR -> "同步失败 ($domainLabel)$errSuffix"
+                    DdnsState.DISABLED -> "待同步 ($domainLabel)"
+                }
+                add("DDNS 直连: $ddnsDesc")
+            }
             if (isEmpty()) {
-                add("穿透: 未启用 frpc / CF 隧道 (局域网 / EasyTier / Tailscale 直连)")
+                add("公网/穿透: 未启用 DDNS / frpc / CF 隧道 (局域网 / EasyTier / Tailscale 直连)")
             }
         }
 
         val shortPorts = if (portsList.isNotEmpty()) portsList.joinToString("/") else "未启用入站"
         val activeCfUrl = status.cfPublicUrl?.trim()?.takeIf { config.cloudflare.enabled && it.isNotEmpty() }
+        val activeDdnsDomain = config.ddns.domain.trim().takeIf {
+            config.ddns.enabled && status.ddnsState == DdnsState.SYNCED && it.isNotEmpty()
+        }
         val collapsedText = when {
             status.state == EngineState.ERROR && !status.errorMessage.isNullOrBlank() ->
                 status.errorMessage
             activeCfUrl != null ->
                 "$exitLine · CF:$activeCfUrl"
+            activeDdnsDomain != null ->
+                "$exitLine · DDNS:$activeDdnsDomain"
             else ->
                 "$exitLine · $shortPorts"
         }

@@ -30,12 +30,15 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -70,22 +73,78 @@ import io.github.t0saki.droidexit.core.model.CfState
 import io.github.t0saki.droidexit.core.model.CfTransportProtocol
 import io.github.t0saki.droidexit.core.model.CfTunnelMode
 import io.github.t0saki.droidexit.core.model.CloudflareConfig
+import io.github.t0saki.droidexit.core.model.DdnsConfig
+import io.github.t0saki.droidexit.core.model.DdnsIpSource
+import io.github.t0saki.droidexit.core.model.DdnsProvider
+import io.github.t0saki.droidexit.core.model.DdnsRecordMode
+import io.github.t0saki.droidexit.core.model.DdnsState
 import io.github.t0saki.droidexit.core.model.FrpcConfig
 import io.github.t0saki.droidexit.core.model.RuntimeStatus
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FrpScreen(
     config: AppConfig,
     status: RuntimeStatus,
+    isSyncingDdns: Boolean,
+    onSaveDdns: (DdnsConfig) -> Unit,
+    onTriggerDdnsSync: (DdnsConfig?) -> Unit,
     onSaveCloudflare: (CloudflareConfig) -> Unit,
     onSaveFrpc: (FrpcConfig) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val ddns = config.ddns
     val cf = config.cloudflare
     val frp = config.frpc
+
+    // DDNS local draft state
+    var ddnsDirty by rememberSaveable { mutableStateOf(false) }
+    var ddnsEnabled by rememberSaveable { mutableStateOf(ddns.enabled) }
+    var ddnsProviderName by rememberSaveable { mutableStateOf(ddns.provider.name) }
+    var ddnsDomain by rememberSaveable { mutableStateOf(ddns.domain) }
+    var ddnsCfApiToken by rememberSaveable { mutableStateOf(ddns.cfApiToken) }
+    var showDdnsCfToken by remember { mutableStateOf(false) }
+    var ddnsCfZoneId by rememberSaveable { mutableStateOf(ddns.cfZoneId) }
+    var ddnsCfProxied by rememberSaveable { mutableStateOf(ddns.cfProxied) }
+    var ddnsTtlText by rememberSaveable { mutableStateOf(ddns.ttl.toString()) }
+    var ddnsRecordModeName by rememberSaveable { mutableStateOf(ddns.recordMode.name) }
+    var ddnsIpSourceName by rememberSaveable { mutableStateOf(ddns.ipSource.name) }
+    var ddnsDuckToken by rememberSaveable { mutableStateOf(ddns.duckDnsToken) }
+    var showDdnsDuckToken by remember { mutableStateOf(false) }
+    var ddnsCustomUrl by rememberSaveable { mutableStateOf(ddns.customUpdateUrl) }
+    var ddnsIntervalText by rememberSaveable { mutableStateOf(ddns.updateIntervalMinutes.toString()) }
+
+    val ddnsProvider = remember(ddnsProviderName) {
+        DdnsProvider.entries.firstOrNull { it.name == ddnsProviderName } ?: DdnsProvider.CLOUDFLARE
+    }
+    val ddnsRecordMode = remember(ddnsRecordModeName) {
+        DdnsRecordMode.entries.firstOrNull { it.name == ddnsRecordModeName } ?: DdnsRecordMode.IPV6_AAAA
+    }
+    val ddnsIpSource = remember(ddnsIpSourceName) {
+        DdnsIpSource.entries.firstOrNull { it.name == ddnsIpSourceName } ?: DdnsIpSource.INTERFACE_FIRST
+    }
+
+    LaunchedEffect(ddns) {
+        if (!ddnsDirty) {
+            ddnsEnabled = ddns.enabled
+            ddnsProviderName = ddns.provider.name
+            ddnsDomain = ddns.domain
+            ddnsCfApiToken = ddns.cfApiToken
+            ddnsCfZoneId = ddns.cfZoneId
+            ddnsCfProxied = ddns.cfProxied
+            ddnsTtlText = ddns.ttl.toString()
+            ddnsRecordModeName = ddns.recordMode.name
+            ddnsIpSourceName = ddns.ipSource.name
+            ddnsDuckToken = ddns.duckDnsToken
+            ddnsCustomUrl = ddns.customUpdateUrl
+            ddnsIntervalText = ddns.updateIntervalMinutes.toString()
+        }
+    }
 
     // Cloudflare Tunnel local draft state
     var cfDirty by rememberSaveable { mutableStateOf(false) }
@@ -156,6 +215,54 @@ fun FrpScreen(
         }
     }
 
+    fun buildCurrentDdnsConfigOrNull(): DdnsConfig? {
+        val ttlVal = ddnsTtlText.toIntOrNull() ?: 60
+        val intervalVal = (ddnsIntervalText.toIntOrNull() ?: 5).coerceIn(1, 1440)
+        val trimmedDomain = ddnsDomain.trim()
+
+        if (ddnsEnabled) {
+            if (trimmedDomain.isBlank() && ddnsProvider != DdnsProvider.CUSTOM_URL) {
+                onShowMessage("请填写需要更新的 DDNS 完整域名")
+                return null
+            }
+            when (ddnsProvider) {
+                DdnsProvider.CLOUDFLARE -> {
+                    if (ddnsCfApiToken.isBlank()) {
+                        onShowMessage("Cloudflare DDNS 请填写具备 DNS 编辑权限的 API Token")
+                        return null
+                    }
+                }
+                DdnsProvider.DUCKDNS -> {
+                    if (ddnsDuckToken.isBlank()) {
+                        onShowMessage("DuckDNS 模式请填写 DuckDNS Token")
+                        return null
+                    }
+                }
+                DdnsProvider.CUSTOM_URL -> {
+                    if (ddnsCustomUrl.isBlank()) {
+                        onShowMessage("自定义 URL 模式请填写 Webhook 更新地址")
+                        return null
+                    }
+                }
+            }
+        }
+
+        return DdnsConfig(
+            enabled = ddnsEnabled,
+            provider = ddnsProvider,
+            domain = trimmedDomain,
+            cfApiToken = ddnsCfApiToken.trim(),
+            cfZoneId = ddnsCfZoneId.trim(),
+            cfProxied = ddnsCfProxied,
+            ttl = ttlVal.coerceAtLeast(1),
+            recordMode = ddnsRecordMode,
+            ipSource = ddnsIpSource,
+            duckDnsToken = ddnsDuckToken.trim(),
+            customUpdateUrl = ddnsCustomUrl.trim(),
+            updateIntervalMinutes = intervalVal
+        )
+    }
+
     val scrollState = rememberScrollState()
 
     Column(
@@ -186,14 +293,475 @@ fun FrpScreen(
                         .size(20.dp)
                 )
                 Text(
-                    text = "无 VPS 时可开启内置 Cloudflare Tunnel 免费发布到公网；有公网服务器时可开启内置 frpc 映射端口；若使用外置 EasyTier / Tailscale / 局域网直连，两者保持关闭即可直接通过本机虚拟网卡 IP 访问。",
+                    text = "5G 手机有公网 IPv6 / IPv4 时推荐开启 DDNS 动态域名直连（跑满原生带宽）；若运营商拦截入站连接或无公网 IP，可开启内置 Cloudflare Tunnel 或自建 frps 穿透；若使用外置 EasyTier / Tailscale / 局域网直连，全部保持关闭即可直接通过本机网卡 IP 访问。",
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
         }
 
         // ==========================================
-        // Section 1: Cloudflare Tunnel (cloudflared)
+        // Section 1: Built-in DDNS Direct Public Access
+        // ==========================================
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Dns,
+                            contentDescription = null,
+                            tint = Color(0xFF06B6D4),
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "DDNS 动态域名公网直连",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = "自动同步 5G 公网 IPv6 (AAAA) / IPv4 (A) 至 Cloudflare DNS 等服务商",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = ddnsEnabled,
+                        onCheckedChange = {
+                            ddnsEnabled = it
+                            ddnsDirty = true
+                        }
+                    )
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                ) {
+                    Text(
+                        text = "5G 公网直连提示：5G 蜂窝网络通常分配全球唯一公网 IPv6（无 NAT），配合入站监听 :: 可零中转直连本机 VLESS Reality / SOCKS5；注意部分移动运营商基站防火墙可能默认拦截外部入站连接，若直连不通可同时开启下方 Cloudflare Tunnel 穿透保底。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    )
+                }
+
+                // Live DDNS status & sync now bar
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                    ),
+                    color = MaterialTheme.colorScheme.surface
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "DDNS 同步状态",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                DdnsInlineBadge(ddnsState = status.ddnsState)
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    val draft = buildCurrentDdnsConfigOrNull() ?: return@FilledTonalButton
+                                    ddnsDirty = false
+                                    onTriggerDdnsSync(draft)
+                                },
+                                enabled = !isSyncingDdns,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                if (isSyncingDdns || status.ddnsState == DdnsState.UPDATING) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(15.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("立即同步 DDNS", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+
+                        val lastTimeStr = status.ddnsLastUpdatedMs?.let { ts ->
+                            SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(ts))
+                        }
+                        Text(
+                            text = buildString {
+                                append("最近同步 IP: ")
+                                append(status.ddnsLastIp ?: "暂无")
+                                if (lastTimeStr != null) {
+                                    append(" · 更新于 ")
+                                    append(lastTimeStr)
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+
+                        if (!status.ddnsMessage.isNullOrBlank()) {
+                            Text(
+                                text = status.ddnsMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (status.ddnsState == DdnsState.ERROR) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+
+                // DDNS Provider chips
+                Text(
+                    text = "DNS 服务商",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val providers = listOf(
+                        DdnsProvider.CLOUDFLARE to "Cloudflare DNS (推荐)",
+                        DdnsProvider.DUCKDNS to "DuckDNS",
+                        DdnsProvider.CUSTOM_URL to "自定义 Webhook URL"
+                    )
+                    providers.forEach { (prov, label) ->
+                        val selected = ddnsProvider == prov
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                ddnsProviderName = prov.name
+                                ddnsDirty = true
+                            },
+                            label = { Text(label) },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = ddnsDomain,
+                    onValueChange = {
+                        ddnsDomain = it.trim()
+                        ddnsDirty = true
+                    },
+                    label = { Text("完整解析域名 (Domain)") },
+                    placeholder = {
+                        Text(
+                            when (ddnsProvider) {
+                                DdnsProvider.CLOUDFLARE -> "例如: s20-5g.example.com"
+                                DdnsProvider.DUCKDNS -> "例如: myphone.duckdns.org"
+                                DdnsProvider.CUSTOM_URL -> "例如: home-exit.example.com"
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Record Mode selector
+                Text(
+                    text = "解析记录类型",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val recordOptions = listOf(
+                        DdnsRecordMode.IPV6_AAAA to "仅 IPv6 AAAA (推荐·5G 蜂窝)",
+                        DdnsRecordMode.IPV4_A to "仅 IPv4 A",
+                        DdnsRecordMode.DUAL_STACK to "双栈 A+AAAA"
+                    )
+                    recordOptions.forEach { (mode, label) ->
+                        val selected = ddnsRecordMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                ddnsRecordModeName = mode.name
+                                ddnsDirty = true
+                            },
+                            label = { Text(label) },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                }
+
+                // IP Source selector
+                Text(
+                    text = "公网 IP 获取方式",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val sourceOptions = listOf(
+                        DdnsIpSource.INTERFACE_FIRST to "网卡直读优先 (快速省流)",
+                        DdnsIpSource.TRACE_API to "外部 Trace API 探测 (1.1.1.1)"
+                    )
+                    sourceOptions.forEach { (src, label) ->
+                        val selected = ddnsIpSource == src
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                ddnsIpSourceName = src.name
+                                ddnsDirty = true
+                            },
+                            label = { Text(label) },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else {
+                                null
+                            }
+                        )
+                    }
+                }
+
+                // Provider-specific fields
+                AnimatedVisibility(visible = ddnsProvider == DdnsProvider.CLOUDFLARE) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = ddnsCfApiToken,
+                            onValueChange = {
+                                ddnsCfApiToken = it.trim()
+                                ddnsDirty = true
+                            },
+                            label = { Text("Cloudflare API Token (需 Zone.DNS 编辑权限)") },
+                            visualTransformation = if (showDdnsCfToken) {
+                                VisualTransformation.None
+                            } else {
+                                PasswordVisualTransformation()
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = { showDdnsCfToken = !showDdnsCfToken }) {
+                                    Icon(
+                                        imageVector = if (showDdnsCfToken) {
+                                            Icons.Default.VisibilityOff
+                                        } else {
+                                            Icons.Default.Visibility
+                                        },
+                                        contentDescription = "切换 API Token 可见"
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = ddnsCfZoneId,
+                                onValueChange = {
+                                    ddnsCfZoneId = it.trim()
+                                    ddnsDirty = true
+                                },
+                                label = { Text("Zone ID (留空自动识别)") },
+                                placeholder = { Text("自动匹配根域名 Zone") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1.4f)
+                            )
+
+                            OutlinedTextField(
+                                value = ddnsTtlText,
+                                onValueChange = {
+                                    ddnsTtlText = it.filter { ch -> ch.isDigit() }
+                                    ddnsDirty = true
+                                },
+                                label = { Text("TTL (秒)") },
+                                placeholder = { Text("60") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                modifier = Modifier.weight(0.8f)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Cloudflare 橙云代理 (Proxied)",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "默认关闭（灰云 DNS-Only）：直连 VLESS Reality / SOCKS5 / 非标端口请保持关闭！",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = ddnsCfProxied,
+                                onCheckedChange = {
+                                    ddnsCfProxied = it
+                                    ddnsDirty = true
+                                }
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = ddnsProvider == DdnsProvider.DUCKDNS) {
+                    OutlinedTextField(
+                        value = ddnsDuckToken,
+                        onValueChange = {
+                            ddnsDuckToken = it.trim()
+                            ddnsDirty = true
+                        },
+                        label = { Text("DuckDNS Token") },
+                        visualTransformation = if (showDdnsDuckToken) {
+                            VisualTransformation.None
+                        } else {
+                            PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { showDdnsDuckToken = !showDdnsDuckToken }) {
+                                Icon(
+                                    imageVector = if (showDdnsDuckToken) {
+                                        Icons.Default.VisibilityOff
+                                    } else {
+                                        Icons.Default.Visibility
+                                    },
+                                    contentDescription = "切换 DuckDNS Token 可见"
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                AnimatedVisibility(visible = ddnsProvider == DdnsProvider.CUSTOM_URL) {
+                    OutlinedTextField(
+                        value = ddnsCustomUrl,
+                        onValueChange = {
+                            ddnsCustomUrl = it.trim()
+                            ddnsDirty = true
+                        },
+                        label = { Text("自定义 Webhook 更新 URL") },
+                        placeholder = { Text("https://ddns.example.com/update?domain={domain}&ip={ip}") },
+                        supportingText = {
+                            Text("支持变量占位符: {domain}、{ip}、{ipv4}、{ipv6}、{token}")
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                OutlinedTextField(
+                    value = ddnsIntervalText,
+                    onValueChange = {
+                        ddnsIntervalText = it.filter { ch -> ch.isDigit() }
+                        ddnsDirty = true
+                    },
+                    label = { Text("后台定时检查周期（分钟，网络切换时会自动立即同步）") },
+                    placeholder = { Text("5") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Button(
+                    onClick = {
+                        val validated = buildCurrentDdnsConfigOrNull() ?: return@Button
+                        ddnsDirty = false
+                        onSaveDdns(validated)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Save,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("保存并应用 DDNS 配置", style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+
+        // ==========================================
+        // Section 2: Cloudflare Tunnel (cloudflared)
         // ==========================================
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
@@ -541,7 +1109,7 @@ fun FrpScreen(
         }
 
         // ==========================================
-        // Section 2: Built-in frpc Reverse Tunnel
+        // Section 3: Built-in frpc Reverse Tunnel
         // ==========================================
         OutlinedCard(
             modifier = Modifier.fillMaxWidth(),
@@ -886,6 +1454,43 @@ fun FrpScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+private fun DdnsInlineBadge(ddnsState: DdnsState) {
+    val (text, bg, fg) = when (ddnsState) {
+        DdnsState.DISABLED -> Triple(
+            "未启用",
+            MaterialTheme.colorScheme.surfaceVariant,
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        DdnsState.UPDATING -> Triple(
+            "同步中",
+            Color(0xFFFEF3C7),
+            Color(0xFF92400E)
+        )
+        DdnsState.SYNCED -> Triple(
+            "已同步",
+            Color(0xFFD1FAE5),
+            Color(0xFF065F46)
+        )
+        DdnsState.ERROR -> Triple(
+            "异常",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
+    }
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        contentColor = fg
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
     }
 }
 

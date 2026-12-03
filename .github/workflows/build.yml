@@ -12,9 +12,9 @@ permissions:
 
 jobs:
   build:
-    name: Build & Test (arm64-v8a)
+    name: Build & Test (Multi-Arch)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -32,12 +32,12 @@ jobs:
           go-version: '1.24.x'
           cache: false
 
-      - name: Cache compiled Android ARM64 jniLibs
+      - name: Cache compiled Android multi-arch jniLibs
         id: cache-jnilibs
         uses: actions/cache@v4
         with:
-          path: app/src/main/jniLibs/arm64-v8a
-          key: jnilibs-android-arm64-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
+          path: app/src/main/jniLibs
+          key: jnilibs-android-multiarch-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
 
       - name: Cache Go modules & build cache
         if: steps.cache-jnilibs.outputs.cache-hit != 'true'
@@ -46,17 +46,18 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-cache-android-arm64-${{ runner.os }}-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
+          key: go-cache-android-multiarch-${{ runner.os }}-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
           restore-keys: |
+            go-cache-android-multiarch-${{ runner.os }}-
             go-cache-android-arm64-${{ runner.os }}-
 
-      - name: Build Android ARM64 native binaries (sing-box, frpc & cloudflared)
+      - name: Build Android multi-arch native binaries (sing-box, frpc & cloudflared)
         if: steps.cache-jnilibs.outputs.cache-hit != 'true'
         run: |
           chmod +x ./scripts/fetch_or_build_binaries.sh
           ./scripts/fetch_or_build_binaries.sh
 
-      - name: Verify cached or built native binaries
+      - name: Verify cached or built multi-arch native binaries
         run: |
           chmod +x ./scripts/fetch_or_build_binaries.sh
           ./scripts/fetch_or_build_binaries.sh
@@ -64,14 +65,15 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run unit tests, Android Lint, and assemble Debug APK
+      - name: Run unit tests, Android Lint, and assemble Debug APKs
         run: |
           chmod +x ./gradlew
           ./gradlew testDebugUnitTest lintDebug assembleDebug --stacktrace
+          ls -lh app/build/outputs/apk/debug/*.apk
 
-      - name: Upload Debug APK artifact
+      - name: Upload Debug APKs (ABI splits + universal)
         uses: actions/upload-artifact@v4
         with:
-          name: DroidExit-debug-arm64
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: DroidExit-debug-multiarch-apks
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error

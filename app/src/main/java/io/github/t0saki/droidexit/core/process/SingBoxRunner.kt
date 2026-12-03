@@ -257,7 +257,7 @@ class SingBoxRunner(
                 .distinct()
                 .ifEmpty { listOf("1.1.1.1", "8.8.8.8") }
 
-            val bindAddr = config.bindAddress.trim().ifEmpty { "0.0.0.0" }
+            val bindAddr = config.bindAddress.trim().removeSurrounding("[", "]").ifEmpty { "::" }
             val useSocksBridge = socksBridgePort != null && socksBridgePort > 0
 
             val root = buildJsonObject {

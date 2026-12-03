@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag name when triggered manually (e.g. v0.1.0)'
+        description: 'Release tag name when triggered manually (e.g. v0.1.1)'
         required: false
         default: ''
 
@@ -16,9 +16,9 @@ permissions:
 
 jobs:
   release:
-    name: Build & Publish Signed Release APK
+    name: Build & Publish Multi-Arch Signed Release APKs
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Checkout repository
@@ -36,12 +36,12 @@ jobs:
           go-version: '1.24.x'
           cache: false
 
-      - name: Cache compiled Android ARM64 jniLibs
+      - name: Cache compiled Android multi-arch jniLibs
         id: cache-jnilibs
         uses: actions/cache@v4
         with:
-          path: app/src/main/jniLibs/arm64-v8a
-          key: jnilibs-android-arm64-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
+          path: app/src/main/jniLibs
+          key: jnilibs-android-multiarch-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
 
       - name: Cache Go modules & build cache
         if: steps.cache-jnilibs.outputs.cache-hit != 'true'
@@ -50,17 +50,18 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-cache-android-arm64-${{ runner.os }}-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
+          key: go-cache-android-multiarch-${{ runner.os }}-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
           restore-keys: |
+            go-cache-android-multiarch-${{ runner.os }}-
             go-cache-android-arm64-${{ runner.os }}-
 
-      - name: Build Android ARM64 native binaries (sing-box, frpc & cloudflared)
+      - name: Build Android multi-arch native binaries (sing-box, frpc & cloudflared)
         if: steps.cache-jnilibs.outputs.cache-hit != 'true'
         run: |
           chmod +x ./scripts/fetch_or_build_binaries.sh
           ./scripts/fetch_or_build_binaries.sh
 
-      - name: Verify cached or built native binaries
+      - name: Verify cached or built multi-arch native binaries
         run: |
           chmod +x ./scripts/fetch_or_build_binaries.sh
           ./scripts/fetch_or_build_binaries.sh
@@ -110,12 +111,13 @@ jobs:
             echo "SIGNING_KEY_PASSWORD=${KEY_PASS}"
           } >> "${GITHUB_ENV}"
 
-      - name: Run unit tests and assemble Signed Release APK
+      - name: Run unit tests and assemble Signed Multi-Arch Release APKs
         run: |
           chmod +x ./gradlew
           ./gradlew testDebugUnitTest assembleRelease --stacktrace
+          ls -lh app/build/outputs/apk/release/
 
-      - name: Package & Verify Signed Release APK + SHA-256
+      - name: Package & Verify Multi-Arch Signed Release APKs + Checksums
         id: package
         env:
           INPUT_TAG: ${{ inputs.tag_name }}
@@ -129,57 +131,89 @@ jobs:
             VERSION_TAG="${GITHUB_REF_NAME}-${GITHUB_SHA::7}"
           fi
 
-          SRC_APK="app/build/outputs/apk/release/app-release.apk"
-          if [[ ! -f "${SRC_APK}" ]]; then
-            SRC_APK="$(find app/build/outputs/apk/release -maxdepth 2 -name '*.apk' ! -name '*unsigned*' | head -n 1)"
-          fi
-          if [[ -z "${SRC_APK}" || ! -f "${SRC_APK}" ]]; then
-            echo "[ERROR] Signed release APK not found under app/build/outputs/apk/release/" >&2
-            ls -la app/build/outputs/apk/release/ || true
-            exit 1
-          fi
+          DIST_DIR="release-assets"
+          rm -rf "${DIST_DIR}"
+          mkdir -p "${DIST_DIR}"
 
-          OUT_APK="DroidExit-${VERSION_TAG}-arm64-v8a.apk"
-          OUT_SHA="${OUT_APK}.sha256"
-          cp "${SRC_APK}" "${OUT_APK}"
-          sha256sum "${OUT_APK}" > "${OUT_SHA}"
+          VARIANTS=("arm64-v8a" "armeabi-v7a" "x86_64" "universal")
+          APK_FILES=()
 
-          # Verify embedded native binaries and APK signature
-          python3 - "${OUT_APK}" <<'PY'
-          import sys, zipfile
-          apk = sys.argv[1]
-          with zipfile.ZipFile(apk, 'r') as zf:
-              names = set(zf.namelist())
-              for req in (
-                  'lib/arm64-v8a/libsingbox.so',
-                  'lib/arm64-v8a/libfrpc.so',
-                  'lib/arm64-v8a/libcloudflared.so',
-              ):
-                  assert req in names, f"Missing {req} inside {apk}"
+          for variant in "${VARIANTS[@]}"; do
+            SRC_APK="app/build/outputs/apk/release/app-${variant}-release.apk"
+            if [[ ! -f "${SRC_APK}" ]]; then
+              echo "[ERROR] Expected release APK missing: ${SRC_APK}" >&2
+              ls -la app/build/outputs/apk/release/ || true
+              exit 1
+            fi
+            OUT_NAME="DroidExit-${VERSION_TAG}-${variant}.apk"
+            cp "${SRC_APK}" "${DIST_DIR}/${OUT_NAME}"
+            APK_FILES+=("${OUT_NAME}")
+          done
+
+          # Verify embedded native binaries across all 4 APKs
+          python3 - "${DIST_DIR}" "${VERSION_TAG}" <<'PY'
+          import os, sys, zipfile
+
+          dist_dir, version_tag = sys.argv[1], sys.argv[2]
+          cores = ('libsingbox.so', 'libfrpc.so', 'libcloudflared.so')
+          abis = ('arm64-v8a', 'armeabi-v7a', 'x86_64')
+
+          for abi in abis:
+              apk_path = os.path.join(dist_dir, f"DroidExit-{version_tag}-{abi}.apk")
+              with zipfile.ZipFile(apk_path, 'r') as zf:
+                  lib_entries = {n for n in zf.namelist() if n.startswith('lib/') and n.endswith('.so')}
+                  lib_abis = {n.split('/')[1] for n in lib_entries if len(n.split('/')) >= 3}
+                  expected = {f"lib/{abi}/{c}" for c in cores}
+                  assert expected.issubset(lib_entries), f"{apk_path}: missing core .so from {expected}; got {sorted(lib_entries)}"
+                  assert lib_abis == {abi}, f"{apk_path}: expected strict single-ABI {abi}, got ABIs {sorted(lib_abis)}"
+                  for req in sorted(expected):
+                      info = zf.getinfo(req)
+                      assert info.file_size > 1_000_000, f"{apk_path}: {req} unexpectedly small ({info.file_size})"
+                      print(f"[SPLIT {abi}] Verified {req}: size={info.file_size}, compress_type={info.compress_type}")
+
+          uni_path = os.path.join(dist_dir, f"DroidExit-{version_tag}-universal.apk")
+          with zipfile.ZipFile(uni_path, 'r') as zf:
+              lib_entries = {n for n in zf.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              lib_abis = {n.split('/')[1] for n in lib_entries if len(n.split('/')) >= 3}
+              expected_uni = {f"lib/{abi}/{c}" for abi in abis for c in cores}
+              assert expected_uni.issubset(lib_entries), f"{uni_path}: missing core .so from {expected_uni}; got {sorted(lib_entries)}"
+              assert lib_abis == set(abis), f"{uni_path}: expected ABIs {set(abis)}, got {sorted(lib_abis)}"
+              for req in sorted(expected_uni):
                   info = zf.getinfo(req)
-                  assert info.file_size > 1_000_000, f"{req} unexpectedly small: {info.file_size}"
-                  print(f"Verified {req}: size={info.file_size}, compress_type={info.compress_type}")
+                  assert info.file_size > 1_000_000, f"{uni_path}: {req} unexpectedly small ({info.file_size})"
+              print(f"[UNIVERSAL] Verified all {len(expected_uni)} core binaries across {abis} (total .so={len(lib_entries)})")
           PY
 
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(find "${SDK_ROOT}/build-tools" -name apksigner -type f | sort -V | tail -n 1 || true)"
-          if [[ -n "${APKSIGNER}" && -x "${APKSIGNER}" ]]; then
-            "${APKSIGNER}" verify --verbose "${OUT_APK}"
+          if [[ -z "${APKSIGNER}" || ! -x "${APKSIGNER}" ]]; then
+            echo "[ERROR] apksigner not found under ${SDK_ROOT}/build-tools" >&2
+            exit 1
           fi
 
-          {
-            echo "apk_file=${OUT_APK}"
-            echo "sha_file=${OUT_SHA}"
-            echo "version_tag=${VERSION_TAG}"
-          } >> "${GITHUB_OUTPUT}"
+          (
+            cd "${DIST_DIR}"
+            : > SHA256SUMS.txt
+            for apk in "${APK_FILES[@]}"; do
+              echo "[INFO] Verifying APK signature for ${apk}..."
+              "${APKSIGNER}" verify --verbose --print-certs "${apk}"
+              sha256sum "${apk}" > "${apk}.sha256"
+              sha256sum "${apk}" >> SHA256SUMS.txt
+            done
+            echo "=== SHA256SUMS.txt ==="
+            cat SHA256SUMS.txt
+          )
 
-      - name: Upload Release APK workflow artifact
+          echo "version_tag=${VERSION_TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Upload Multi-Arch Release APKs workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.package.outputs.apk_file }}
+          name: DroidExit-${{ steps.package.outputs.version_tag }}-release-assets
           path: |
-            ${{ steps.package.outputs.apk_file }}
-            ${{ steps.package.outputs.sha_file }}
+            release-assets/*.apk
+            release-assets/*.sha256
+            release-assets/SHA256SUMS.txt
           if-no-files-found: error
 
       - name: Publish GitHub Release
@@ -190,5 +224,9 @@ jobs:
           name: DroidExit ${{ steps.package.outputs.version_tag }}
           generate_release_notes: true
           files: |
-            ${{ steps.package.outputs.apk_file }}
-            ${{ steps.package.outputs.sha_file }}
+            release-assets/DroidExit-${{ steps.package.outputs.version_tag }}-arm64-v8a.apk
+            release-assets/DroidExit-${{ steps.package.outputs.version_tag }}-armeabi-v7a.apk
+            release-assets/DroidExit-${{ steps.package.outputs.version_tag }}-x86_64.apk
+            release-assets/DroidExit-${{ steps.package.outputs.version_tag }}-universal.apk
+            release-assets/*.sha256
+            release-assets/SHA256SUMS.txt

@@ -177,4 +177,14 @@ class SingBoxConfigTest {
         assertEquals("ws", transport["type"]!!.jsonPrimitive.content)
         assertEquals("/cf-exit", transport["path"]!!.jsonPrimitive.content)
     }
+
+    @Test
+    fun `default AppConfig binds dual-stack ipv6 wildcard`() {
+        val defaultCfg = AppConfig()
+        assertEquals("::", defaultCfg.bindAddress)
+        val rawJson = SingBoxRunner.buildConfigJson(defaultCfg, socksBridgePort = null)
+        val root = Json.parseToJsonElement(rawJson).jsonObject
+        val vlessIn = root["inbounds"]!!.jsonArray[0].jsonObject
+        assertEquals("::", vlessIn["listen"]!!.jsonPrimitive.content)
+    }
 }

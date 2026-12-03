@@ -2,6 +2,7 @@ package io.github.t0saki.droidexit.core.share
 
 import io.github.t0saki.droidexit.core.model.AppConfig
 import io.github.t0saki.droidexit.core.model.CloudflareConfig
+import io.github.t0saki.droidexit.core.model.DdnsConfig
 import io.github.t0saki.droidexit.core.model.FrpcConfig
 import io.github.t0saki.droidexit.core.model.HttpInboundConfig
 import io.github.t0saki.droidexit.core.model.NetworkInterfaceInfo
@@ -119,6 +120,47 @@ class ShareLinkGeneratorTest {
         )
         assertNull(cfBundle.socksUri)
         assertNull(cfBundle.httpProxyText)
+    }
+
+    @Test
+    fun `buildShareBundles brackets raw IPv6 interface hosts and includes DDNS direct bundle`() {
+        val config = AppConfig(
+            nodeRemark = "S20-5G",
+            vless = VlessInboundConfig(
+                enabled = true,
+                port = 10443,
+                uuid = "abcdef01-2345-6789-abcd-ef0123456789"
+            ),
+            socks = SocksInboundConfig(enabled = true, port = 1080),
+            http = HttpInboundConfig(enabled = true, port = 8080),
+            ddns = DdnsConfig(
+                enabled = true,
+                domain = "s20.example.com"
+            )
+        )
+        val interfaces = listOf(
+            NetworkInterfaceInfo(
+                name = "rmnet_data0",
+                ip = "2404:e800:100::88",
+                kind = "Cellular"
+            )
+        )
+
+        val bundles = ShareLinkGenerator.buildShareBundles(config, interfaces)
+        assertEquals(2, bundles.size)
+
+        val ddnsBundle = bundles[0]
+        assertEquals("DDNS 公网直连 (s20.example.com)", ddnsBundle.title)
+        assertEquals("s20.example.com", ddnsBundle.host)
+        assertTrue(ddnsBundle.vlessUri!!.startsWith("vless://abcdef01-2345-6789-abcd-ef0123456789@s20.example.com:10443?"))
+        assertEquals("socks://s20.example.com:1080#S20-5G-DDNS", ddnsBundle.socksUri)
+        assertEquals("http://s20.example.com:8080", ddnsBundle.httpProxyText)
+
+        val v6Bundle = bundles[1]
+        assertEquals("2404:e800:100::88", v6Bundle.host)
+        assertTrue(v6Bundle.vlessUri!!.startsWith("vless://abcdef01-2345-6789-abcd-ef0123456789@[2404:e800:100::88]:10443?"))
+        assertEquals("socks://[2404:e800:100::88]:1080#S20-5G-rmnet_data0-v6", v6Bundle.socksUri)
+        assertEquals("http://[2404:e800:100::88]:8080", v6Bundle.httpProxyText)
     }
 
     @Test

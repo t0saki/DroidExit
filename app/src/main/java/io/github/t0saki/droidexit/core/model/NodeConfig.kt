@@ -24,6 +24,26 @@ enum class CfTransportProtocol {
 }
 
 @Serializable
+enum class DdnsProvider {
+    CLOUDFLARE,
+    DUCKDNS,
+    CUSTOM_URL
+}
+
+@Serializable
+enum class DdnsRecordMode {
+    IPV6_AAAA,
+    IPV4_A,
+    DUAL_STACK
+}
+
+@Serializable
+enum class DdnsIpSource {
+    INTERFACE_FIRST,
+    TRACE_API
+}
+
+@Serializable
 data class VlessInboundConfig(
     val enabled: Boolean = true,
     val port: Int = 10443,
@@ -84,6 +104,22 @@ data class CloudflareConfig(
 )
 
 @Serializable
+data class DdnsConfig(
+    val enabled: Boolean = false,
+    val provider: DdnsProvider = DdnsProvider.CLOUDFLARE,
+    val domain: String = "",
+    val cfApiToken: String = "",
+    val cfZoneId: String = "",
+    val cfProxied: Boolean = false,
+    val ttl: Int = 60,
+    val recordMode: DdnsRecordMode = DdnsRecordMode.IPV6_AAAA,
+    val ipSource: DdnsIpSource = DdnsIpSource.INTERFACE_FIRST,
+    val duckDnsToken: String = "",
+    val customUpdateUrl: String = "",
+    val updateIntervalMinutes: Int = 5
+)
+
+@Serializable
 data class KeepAliveConfig(
     val autoStartOnBoot: Boolean = true,
     val wakeLockEnabled: Boolean = true,
@@ -94,7 +130,7 @@ data class KeepAliveConfig(
 
 @Serializable
 data class AppConfig(
-    val bindAddress: String = "0.0.0.0",
+    val bindAddress: String = "::",
     val nodeRemark: String = "DroidExit",
     val exitNetworkMode: ExitNetworkMode = ExitNetworkMode.FOLLOW_SYSTEM,
     val vless: VlessInboundConfig = VlessInboundConfig(),
@@ -102,6 +138,7 @@ data class AppConfig(
     val http: HttpInboundConfig = HttpInboundConfig(),
     val frpc: FrpcConfig = FrpcConfig(),
     val cloudflare: CloudflareConfig = CloudflareConfig(),
+    val ddns: DdnsConfig = DdnsConfig(),
     val keepAlive: KeepAliveConfig = KeepAliveConfig(),
     val desiredRunning: Boolean = false
 )

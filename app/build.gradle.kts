@@ -1,3 +1,5 @@
+import com.android.build.api.variant.FilterConfiguration
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -15,12 +17,10 @@ val hasEnvReleaseSigning = signingStoreFilePath != null &&
     signingKeyAlias != null &&
     signingKeyPassword != null
 
-val configuredAbis = (project.findProperty("abiFilters") as String?)
-    ?.split(",")
-    ?.map { it.trim() }
-    ?.filter { it.isNotEmpty() }
+val baseVersionCode = 2
+val singleAbi = (project.findProperty("singleAbi") as String?)
+    ?.trim()
     ?.takeIf { it.isNotEmpty() }
-    ?: listOf("arm64-v8a")
 
 android {
     namespace = "io.github.t0saki.droidexit"
@@ -30,11 +30,24 @@ android {
         applicationId = "io.github.t0saki.droidexit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = baseVersionCode
+        versionName = "0.1.1"
 
-        ndk {
-            abiFilters += configuredAbis
+        if (singleAbi != null) {
+            ndk {
+                abiFilters += singleAbi
+            }
+        }
+    }
+
+    if (singleAbi == null) {
+        splits {
+            abi {
+                isEnable = true
+                reset()
+                include("arm64-v8a", "armeabi-v7a", "x86_64")
+                isUniversalApk = true
+            }
         }
     }
 
@@ -51,7 +64,6 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ""
             isMinifyEnabled = false
         }
         release {
@@ -85,8 +97,8 @@ android {
 
     packaging {
         jniLibs {
-            // Required so PackageManager extracts libsingbox.so & libfrpc.so into nativeLibraryDir
-            // with executable SELinux context on Android 10-15.
+            // Required so PackageManager extracts libsingbox.so, libfrpc.so & libcloudflared.so
+            // into nativeLibraryDir with executable SELinux context on Android 10-15.
             useLegacyPackaging = true
         }
         resources {
@@ -107,6 +119,24 @@ android {
             "GradleDependency",
             "AndroidGradlePluginVersion"
         )
+    }
+}
+
+val abiVersionOffsets = mapOf(
+    "armeabi-v7a" to 1,
+    "arm64-v8a" to 2,
+    "x86_64" to 3
+)
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters
+                .find { it.filterType == FilterConfiguration.FilterType.ABI }
+                ?.identifier
+            val offset = if (abi == null) 0 else (abiVersionOffsets[abi] ?: 0)
+            output.versionCode.set(baseVersionCode * 10 + offset)
+        }
     }
 }
 

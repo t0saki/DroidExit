@@ -7,6 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import io.github.t0saki.droidexit.core.model.ExitNetworkMode
+import io.github.t0saki.droidexit.core.model.NetworkInterfaceInfo
 import java.net.Inet4Address
 import java.net.Inet6Address
 import kotlinx.coroutines.CompletableDeferred
@@ -207,6 +208,18 @@ class ExitNetworkSelector(context: Context) {
         )
     }
 
+    fun getTargetNetworkAndLinkProperties(mode: ExitNetworkMode): Pair<Network?, LinkProperties?> {
+        return if (mode == ExitNetworkMode.FOLLOW_SYSTEM) {
+            val active = runCatching { connectivityManager.activeNetwork }.getOrNull()
+            val lp = active?.let { runCatching { connectivityManager.getLinkProperties(it) }.getOrNull() }
+            null to lp
+        } else {
+            val bound = synchronized(lock) { boundNetwork }
+            val lp = bound?.let { runCatching { connectivityManager.getLinkProperties(it) }.getOrNull() }
+            bound to lp
+        }
+    }
+
     fun release() {
         val cb = synchronized(lock) {
             val existing = activeCallback
@@ -234,12 +247,19 @@ class ExitNetworkSelector(context: Context) {
         fun extractPrimaryIp(linkProperties: LinkProperties?): String? {
             if (linkProperties == null) return null
             val addresses = linkProperties.linkAddresses.mapNotNull { it.address }
-            val ipv4 = addresses.firstOrNull {
-                it is Inet4Address && !it.isLoopbackAddress && !it.isLinkLocalAddress
+            // Prefer global unicast IPv6 or non-CLAT IPv4
+            val ipv4 = addresses.filterIsInstance<Inet4Address>().firstOrNull { addr ->
+                if (addr.isLoopbackAddress || addr.isLinkLocalAddress) return@firstOrNull false
+                val raw = addr.address
+                val isClat = raw != null && raw.size == 4 &&
+                    (raw[0].toInt() and 0xFF) == 192 &&
+                    (raw[1].toInt() and 0xFF) == 0 &&
+                    (raw[2].toInt() and 0xFF) == 0
+                !isClat
             }
             if (ipv4 != null) return ipv4.hostAddress
-            val ipv6 = addresses.firstOrNull {
-                it is Inet6Address && !it.isLoopbackAddress && !it.isLinkLocalAddress
+            val ipv6 = addresses.filterIsInstance<Inet6Address>().firstOrNull {
+                NetworkInterfaceInfo.isGlobalUnicastIpv6(it)
             }
             return ipv6?.hostAddress?.substringBefore('%')
         }

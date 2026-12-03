@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.t0saki.droidexit.core.EngineController
 import io.github.t0saki.droidexit.core.model.AppConfig
 import io.github.t0saki.droidexit.core.model.CloudflareConfig
+import io.github.t0saki.droidexit.core.model.DdnsConfig
 import io.github.t0saki.droidexit.core.model.EngineState
 import io.github.t0saki.droidexit.core.model.ExitNetworkMode
 import io.github.t0saki.droidexit.core.model.FrpcConfig
@@ -50,6 +51,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isGeneratingKeypair = MutableStateFlow(false)
     val isGeneratingKeypair: StateFlow<Boolean> = _isGeneratingKeypair.asStateFlow()
+
+    private val _isSyncingDdns = MutableStateFlow(false)
+    val isSyncingDdns: StateFlow<Boolean> = _isSyncingDdns.asStateFlow()
 
     private val _uiMessages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val uiMessages: SharedFlow<String> = _uiMessages.asSharedFlow()
@@ -168,7 +172,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         http: HttpInboundConfig
     ) {
         viewModelScope.launch {
-            val cleanBind = bindAddress.trim().ifEmpty { "0.0.0.0" }
+            val cleanBind = bindAddress.trim().ifEmpty { "::" }
             val cleanRemark = nodeRemark.trim().ifEmpty { "DroidExit" }
             ConfigRepository.updateConfig { current ->
                 current.copy(
@@ -234,6 +238,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiMessages.tryEmit("Cloudflare Tunnel 配置已保存并自动重启生效")
             } else {
                 _uiMessages.tryEmit("Cloudflare Tunnel 配置已保存")
+            }
+        }
+    }
+
+    fun saveDdnsConfig(ddnsConfig: DdnsConfig) {
+        viewModelScope.launch {
+            ConfigRepository.updateConfig { current ->
+                current.copy(ddns = ddnsConfig)
+            }
+            if (isEngineActive()) {
+                ExitNodeForegroundService.restartService(appContext)
+                _uiMessages.tryEmit("DDNS 配置已保存并自动应用")
+            } else {
+                _uiMessages.tryEmit("DDNS 配置已保存")
+            }
+        }
+    }
+
+    fun triggerDdnsSyncNow(draftConfig: DdnsConfig? = null) {
+        if (_isSyncingDdns.value) return
+        viewModelScope.launch {
+            _isSyncingDdns.value = true
+            try {
+                if (draftConfig != null) {
+                    ConfigRepository.updateConfig { current ->
+                        current.copy(ddns = draftConfig)
+                    }
+                }
+                EngineController.triggerDdnsUpdateNow()
+                val msg = EngineController.statusFlow.value.ddnsMessage
+                _uiMessages.tryEmit(
+                    if (!msg.isNullOrBlank()) "DDNS: $msg" else "已完成 DDNS 同步触发"
+                )
+            } catch (e: Exception) {
+                _uiMessages.tryEmit("DDNS 同步异常: ${e.message ?: "未知错误"}")
+            } finally {
+                _isSyncingDdns.value = false
             }
         }
     }

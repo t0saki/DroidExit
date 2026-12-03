@@ -157,8 +157,10 @@ fun InboundScreen(
                         dirty = true
                     },
                     label = { Text("监听地址 (Bind Address)") },
-                    placeholder = { Text("0.0.0.0") },
-                    supportingText = { Text("默认 0.0.0.0 允许局域网、EasyTier/Tailscale 与本机 frpc 访问") },
+                    placeholder = { Text("::") },
+                    supportingText = {
+                        Text("默认 :: 同时监听 IPv6 与 IPv4 双栈（推荐 5G 公网 IPv6 直连）；仅监听 IPv4 可填 0.0.0.0")
+                    },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

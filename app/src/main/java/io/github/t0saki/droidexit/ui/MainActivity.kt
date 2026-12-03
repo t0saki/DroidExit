@@ -114,8 +114,8 @@ private enum class AppTab(
     val unselectedIcon: ImageVector
 ) {
     DASHBOARD("概览", "网络出口状态与快速分享", Icons.Default.Dashboard, Icons.Outlined.Dashboard),
-    INBOUND("入站", "VLESS / SOCKS5 / HTTP 协议监听", Icons.Default.Dns, Icons.Outlined.Dns),
-    FRP("穿透", "Cloudflare 隧道 / frpc / 虚拟网直连", Icons.Default.Public, Icons.Outlined.Public),
+    INBOUND("入站", "双栈监听与 VLESS / SOCKS5 / HTTP", Icons.Default.Dns, Icons.Outlined.Dns),
+    FRP("公网", "5G DDNS 直连 / Cloudflare 隧道 / frpc", Icons.Default.Public, Icons.Outlined.Public),
     KEEPALIVE("保活", "省电白名单与多层防杀守护", Icons.Default.Security, Icons.Outlined.Security),
     LOGS("日志", "核心进程与网络运行实时输出", Icons.Default.Code, Icons.Outlined.Code)
 }
@@ -129,6 +129,7 @@ fun DroidExitAppRoot(viewModel: MainViewModel) {
     val shareBundles by viewModel.shareBundlesFlow.collectAsStateWithLifecycle()
     val ignoringBattery by viewModel.ignoringBatteryOptimizations.collectAsStateWithLifecycle()
     val isGeneratingKeypair by viewModel.isGeneratingKeypair.collectAsStateWithLifecycle()
+    val isSyncingDdns by viewModel.isSyncingDdns.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(viewModel, snackbarHostState) {
@@ -227,6 +228,9 @@ fun DroidExitAppRoot(viewModel: MainViewModel) {
                 AppTab.FRP -> FrpScreen(
                     config = config,
                     status = status,
+                    isSyncingDdns = isSyncingDdns,
+                    onSaveDdns = viewModel::saveDdnsConfig,
+                    onTriggerDdnsSync = viewModel::triggerDdnsSyncNow,
                     onSaveCloudflare = viewModel::saveCloudflareConfig,
                     onSaveFrpc = viewModel::saveFrpcConfig,
                     onShowMessage = viewModel::showMessage

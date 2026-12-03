@@ -80,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.t0saki.droidexit.core.model.AppConfig
 import io.github.t0saki.droidexit.core.model.CfState
+import io.github.t0saki.droidexit.core.model.DdnsState
 import io.github.t0saki.droidexit.core.model.EngineState
 import io.github.t0saki.droidexit.core.model.ExitNetworkMode
 import io.github.t0saki.droidexit.core.model.FrpState
@@ -289,6 +290,7 @@ private fun HeroStatusCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                DdnsStatusBadge(ddnsState = status.ddnsState)
                 CfStatusBadge(cfState = status.cfState)
                 FrpStatusBadge(frpState = status.frpState)
             }
@@ -359,6 +361,59 @@ private fun HeroStatusCard(
                             style = MaterialTheme.typography.bodySmall,
                             fontFamily = FontFamily.Monospace
                         )
+                    }
+
+                    if (config.ddns.enabled || !status.ddnsLastIp.isNullOrBlank()) {
+                        val ddnsDomain = config.ddns.domain.trim()
+                        val ddnsSummary = when {
+                            ddnsDomain.isNotEmpty() && !status.ddnsLastIp.isNullOrBlank() ->
+                                "$ddnsDomain (${status.ddnsLastIp})"
+                            ddnsDomain.isNotEmpty() -> ddnsDomain
+                            !status.ddnsLastIp.isNullOrBlank() -> status.ddnsLastIp
+                            status.ddnsState == DdnsState.UPDATING -> "正在同步…"
+                            else -> "待同步"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (ddnsDomain.isNotEmpty()) {
+                                        Modifier.clickable { onCopyCfUrl(ddnsDomain) }
+                                    } else {
+                                        Modifier
+                                    }
+                                ),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "DDNS 直连",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 12.dp)
+                            ) {
+                                Text(
+                                    text = ddnsSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (ddnsDomain.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = "复制 DDNS 域名",
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     if (config.cloudflare.enabled || !status.cfPublicUrl.isNullOrBlank()) {
@@ -521,6 +576,44 @@ private fun HeroStatusCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DdnsStatusBadge(ddnsState: DdnsState) {
+    val (label, bgColor, fgColor) = when (ddnsState) {
+        DdnsState.DISABLED -> Triple(
+            "DDNS 未启用",
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+            MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        DdnsState.UPDATING -> Triple(
+            "DDNS 同步中",
+            Color(0xFFFEF3C7),
+            Color(0xFF92400E)
+        )
+        DdnsState.SYNCED -> Triple(
+            "DDNS 已同步",
+            Color(0xFFD1FAE5),
+            Color(0xFF065F46)
+        )
+        DdnsState.ERROR -> Triple(
+            "DDNS 异常",
+            MaterialTheme.colorScheme.errorContainer,
+            MaterialTheme.colorScheme.onErrorContainer
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bgColor,
+        contentColor = fgColor
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        )
     }
 }
 
@@ -775,7 +868,7 @@ private fun LocalInterfacesCard(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = "无需启用 frpc 时，可直接通过局域网或外置 EasyTier / Tailscale 虚拟网卡 IP 连接本机",
+                        text = "支持显示 5G 公网 IPv6、局域网 IPv4 及外置 EasyTier / Tailscale 虚拟网卡地址",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -794,7 +887,7 @@ private fun LocalInterfacesCard(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
                 ) {
                     Text(
-                        text = "暂未检测到活动 IPv4 网卡地址，请检查网络连接后点击右上角刷新。",
+                        text = "暂未检测到活动 IPv4 / 公网 IPv6 网卡地址，请检查网络连接后点击右上角刷新。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -839,10 +932,16 @@ private fun LocalInterfacesCard(
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
+                                    val isIpv6 = iface.ip.contains(":")
+                                    val familyTag = if (isIpv6) "IPv6 公网" else "IPv4"
                                     Text(
-                                        text = "${iface.kind} · ${iface.name}",
+                                        text = "${iface.kind} · ${iface.name} · $familyTag",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = if (isIpv6) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                     Text(
                                         text = iface.ip,

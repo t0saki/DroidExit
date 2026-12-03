@@ -34,10 +34,47 @@ object ShareLinkGenerator {
         val bundles = mutableListOf<ShareBundle>()
         val baseRemark = config.nodeRemark.trim().ifEmpty { "DroidExit" }
 
+        val ddnsDomain = config.ddns.domain
+            .trim()
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .trimEnd('/')
+        if (config.ddns.enabled && ddnsDomain.isNotEmpty()) {
+            val remark = "$baseRemark-DDNS"
+            val vlessUri = if (config.vless.enabled) {
+                buildVlessUri(config.vless, ddnsDomain, config.vless.port, remark)
+            } else {
+                null
+            }
+            val socksUri = if (config.socks.enabled) {
+                buildSocksUri(config.socks, ddnsDomain, config.socks.port, remark)
+            } else {
+                null
+            }
+            val httpText = if (config.http.enabled) {
+                buildHttpProxyText(config.http, ddnsDomain, config.http.port)
+            } else {
+                null
+            }
+            if (vlessUri != null || socksUri != null || httpText != null) {
+                bundles.add(
+                    ShareBundle(
+                        title = "DDNS 公网直连 ($ddnsDomain)",
+                        host = ddnsDomain,
+                        vlessUri = vlessUri,
+                        socksUri = socksUri,
+                        httpProxyText = httpText
+                    )
+                )
+            }
+        }
+
         for (iface in interfaces) {
-            val host = iface.ip.trim()
+            val host = iface.ip.trim().substringBefore('%')
             if (host.isEmpty()) continue
-            val remark = "$baseRemark-${iface.name}"
+            val isIpv6 = host.contains(':')
+            val remarkSuffix = if (isIpv6) "${iface.name}-v6" else iface.name
+            val remark = "$baseRemark-$remarkSuffix"
             val vlessUri = if (config.vless.enabled) {
                 buildVlessUri(config.vless, host, config.vless.port, remark)
             } else {
@@ -54,9 +91,10 @@ object ShareLinkGenerator {
                 null
             }
             if (vlessUri != null || socksUri != null || httpText != null) {
+                val ipLabel = if (isIpv6) "IPv6 [$host]" else host
                 bundles.add(
                     ShareBundle(
-                        title = "${iface.kind} (${iface.name}: $host)",
+                        title = "${iface.kind} (${iface.name}: $ipLabel)",
                         host = host,
                         vlessUri = vlessUri,
                         socksUri = socksUri,
@@ -231,8 +269,8 @@ object ShareLinkGenerator {
         return if (trimmed.startsWith("/")) trimmed else "/$trimmed"
     }
 
-    private fun formatHost(host: String): String {
-        val trimmed = host.trim()
+    internal fun formatHost(host: String): String {
+        val trimmed = host.trim().substringBefore('%')
         return if (trimmed.contains(":") && !trimmed.startsWith("[") && !trimmed.endsWith("]")) {
             "[$trimmed]"
         } else {
