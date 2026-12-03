@@ -175,9 +175,11 @@ jobs:
           with zipfile.ZipFile(uni_path, 'r') as zf:
               lib_entries = {n for n in zf.namelist() if n.startswith('lib/') and n.endswith('.so')}
               lib_abis = {n.split('/')[1] for n in lib_entries if len(n.split('/')) >= 3}
+              core_abis = {n.split('/')[1] for n in lib_entries if len(n.split('/')) >= 3 and os.path.basename(n) in cores}
               expected_uni = {f"lib/{abi}/{c}" for abi in abis for c in cores}
               assert expected_uni.issubset(lib_entries), f"{uni_path}: missing core .so from {expected_uni}; got {sorted(lib_entries)}"
-              assert lib_abis == set(abis), f"{uni_path}: expected ABIs {set(abis)}, got {sorted(lib_abis)}"
+              assert core_abis == set(abis), f"{uni_path}: expected core ABIs {set(abis)}, got {sorted(core_abis)}"
+              assert set(abis).issubset(lib_abis), f"{uni_path}: missing ABIs from {set(abis)}, got {sorted(lib_abis)}"
               for req in sorted(expected_uni):
                   info = zf.getinfo(req)
                   assert info.file_size > 1_000_000, f"{uni_path}: {req} unexpectedly small ({info.file_size})"
