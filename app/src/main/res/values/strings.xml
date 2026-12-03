@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DroidExit</string>
+    <string name="notification_channel_name">DroidExit 出口节点服务</string>
+    <string name="notification_channel_desc">保持本地代理与内网穿透核心在后台稳定运行</string>
+</resources>

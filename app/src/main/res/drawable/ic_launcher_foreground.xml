@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer subtle node ring inside 66dp safe zone -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,28A26,26 0 1,1 53.99,28Z"
+        android:strokeWidth="4.5"
+        android:strokeColor="#34D399" />
+    <!-- Central hub dot -->
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M43,54m-5,0a5,5 0 1,1 10,0a5,5 0 1,1 -10,0" />
+    <!-- Exit arrow shaft and head -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M43,54L69,54M59,44L69,54L59,64"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeColor="#ECFDF5" />
+</vector>

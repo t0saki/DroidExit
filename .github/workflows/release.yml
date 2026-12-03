@@ -1,0 +1,190 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name when triggered manually (e.g. v0.1.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Signed Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+
+      - name: Cache compiled Android ARM64 jniLibs
+        id: cache-jnilibs
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/jniLibs/arm64-v8a
+          key: jnilibs-android-arm64-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
+
+      - name: Cache Go modules & build cache
+        if: steps.cache-jnilibs.outputs.cache-hit != 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-cache-android-arm64-${{ runner.os }}-${{ hashFiles('scripts/fetch_or_build_binaries.sh') }}
+          restore-keys: |
+            go-cache-android-arm64-${{ runner.os }}-
+
+      - name: Build Android ARM64 native binaries (sing-box & frpc)
+        if: steps.cache-jnilibs.outputs.cache-hit != 'true'
+        run: |
+          chmod +x ./scripts/fetch_or_build_binaries.sh
+          ./scripts/fetch_or_build_binaries.sh
+
+      - name: Verify cached or built native binaries
+        run: |
+          chmod +x ./scripts/fetch_or_build_binaries.sh
+          ./scripts/fetch_or_build_binaries.sh
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare Release Signing Keystore
+        env:
+          SECRET_KEY_B64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          STORE_FILE="${RUNNER_TEMP}/release.jks"
+          rm -f "${STORE_FILE}"
+
+          if [[ -n "${SECRET_KEY_B64}" ]]; then
+            echo "[INFO] Decoding custom release keystore from SIGNING_KEY_BASE64 secret..."
+            printf '%s' "${SECRET_KEY_B64}" | tr -d '[:space:]' | base64 -d > "${STORE_FILE}"
+            STORE_PASS="${SECRET_STORE_PASS}"
+            KEY_ALIAS="${SECRET_KEY_ALIAS}"
+            KEY_PASS="${SECRET_KEY_PASS:-${SECRET_STORE_PASS}}"
+          else
+            echo "[INFO] SIGNING_KEY_BASE64 not configured; generating clean release keystore via keytool..."
+            STORE_PASS="droidexit-release-2026"
+            KEY_ALIAS="droidexit"
+            KEY_PASS="droidexit-release-2026"
+            keytool -genkeypair \
+              -v \
+              -keystore "${STORE_FILE}" \
+              -storetype PKCS12 \
+              -alias "${KEY_ALIAS}" \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass "${STORE_PASS}" \
+              -keypass "${KEY_PASS}" \
+              -dname "CN=DroidExit, OU=OpenSource, O=t0saki, L=Internet, ST=Global, C=CN"
+          fi
+
+          {
+            echo "SIGNING_STORE_FILE=${STORE_FILE}"
+            echo "SIGNING_STORE_PASSWORD=${STORE_PASS}"
+            echo "SIGNING_KEY_ALIAS=${KEY_ALIAS}"
+            echo "SIGNING_KEY_PASSWORD=${KEY_PASS}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Run unit tests and assemble Signed Release APK
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest assembleRelease --stacktrace
+
+      - name: Package & Verify Signed Release APK + SHA-256
+        id: package
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" ]]; then
+            VERSION_TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            VERSION_TAG="${INPUT_TAG}"
+          else
+            VERSION_TAG="${GITHUB_REF_NAME}-${GITHUB_SHA::7}"
+          fi
+
+          SRC_APK="app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -f "${SRC_APK}" ]]; then
+            SRC_APK="$(find app/build/outputs/apk/release -maxdepth 2 -name '*.apk' ! -name '*unsigned*' | head -n 1)"
+          fi
+          if [[ -z "${SRC_APK}" || ! -f "${SRC_APK}" ]]; then
+            echo "[ERROR] Signed release APK not found under app/build/outputs/apk/release/" >&2
+            ls -la app/build/outputs/apk/release/ || true
+            exit 1
+          fi
+
+          OUT_APK="DroidExit-${VERSION_TAG}-arm64-v8a.apk"
+          OUT_SHA="${OUT_APK}.sha256"
+          cp "${SRC_APK}" "${OUT_APK}"
+          sha256sum "${OUT_APK}" > "${OUT_SHA}"
+
+          # Verify embedded native binaries and APK signature
+          python3 - "${OUT_APK}" <<'PY'
+          import sys, zipfile
+          apk = sys.argv[1]
+          with zipfile.ZipFile(apk, 'r') as zf:
+              names = set(zf.namelist())
+              for req in ('lib/arm64-v8a/libsingbox.so', 'lib/arm64-v8a/libfrpc.so'):
+                  assert req in names, f"Missing {req} inside {apk}"
+                  info = zf.getinfo(req)
+                  assert info.file_size > 1_000_000, f"{req} unexpectedly small: {info.file_size}"
+                  print(f"Verified {req}: size={info.file_size}, compress_type={info.compress_type}")
+          PY
+
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "${SDK_ROOT}/build-tools" -name apksigner -type f | sort -V | tail -n 1 || true)"
+          if [[ -n "${APKSIGNER}" && -x "${APKSIGNER}" ]]; then
+            "${APKSIGNER}" verify --verbose "${OUT_APK}"
+          fi
+
+          {
+            echo "apk_file=${OUT_APK}"
+            echo "sha_file=${OUT_SHA}"
+            echo "version_tag=${VERSION_TAG}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Upload Release APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.apk_file }}
+          path: |
+            ${{ steps.package.outputs.apk_file }}
+            ${{ steps.package.outputs.sha_file }}
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.package.outputs.version_tag }}
+          name: DroidExit ${{ steps.package.outputs.version_tag }}
+          generate_release_notes: true
+          files: |
+            ${{ steps.package.outputs.apk_file }}
+            ${{ steps.package.outputs.sha_file }}
